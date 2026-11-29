@@ -18,6 +18,9 @@
   parameters at their start value (a held [Fe/H] is not iterated) and rejects
   trial points outside the box.
 
+- **`read_mode="odr"` warns.** It was accepted and silently ran linregress (the
+  ODR slope fit of the original was never ported); `Settings` now warns.
+
 ## 4.4.1 — 2026-11-27
 
 ### Fixed
