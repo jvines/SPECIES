@@ -160,9 +160,14 @@ class BroadeningFitter:
             except Exception:
                 logger.debug("Line %.2f: vsini fit failed", wl, exc_info=True)
 
-        # Cleanup shared model
+        # Cleanup shared model and the synthesis line list (a temporary file
+        # that used to outlive every run)
         if model_path.exists():
             model_path.unlink(missing_ok=True)
+        synth_ll = getattr(self, "_synth_linelist_path", None)
+        if synth_ll is not None:
+            Path(synth_ll).unlink(missing_ok=True)
+            self._synth_linelist_path = None
 
         # 4. Combine results
         result = _combine_results(vsini_arr, err_vsini_arr, vmac_arr, err_vmac_arr)
@@ -274,7 +279,7 @@ class BroadeningFitter:
         MOOG synth expects: wavelength  species  EP  loggf
         The bundled linelist_vsini.dat has headers and named columns.
         """
-        if hasattr(self, '_synth_linelist_path') and self._synth_linelist_path.exists():
+        if getattr(self, '_synth_linelist_path', None) is not None and self._synth_linelist_path.exists():
             return self._synth_linelist_path
 
         from astropy.io import ascii as asc

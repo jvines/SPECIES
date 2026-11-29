@@ -218,11 +218,17 @@ class Analyzer:
         abfind = None
         errors: ParameterErrors | None = None
         if params.converged:
-            abfind = self.moog.run_abfind(
-                self._make_model(params),
-                moog_linelist_path,
-                read_mode=self.config.read_mode,
-            )
+            # The model is a temporary file; it used to be left in the temp
+            # directory after every analysis.
+            final_model = self._make_model(params)
+            try:
+                abfind = self.moog.run_abfind(
+                    final_model,
+                    moog_linelist_path,
+                    read_mode=self.config.read_mode,
+                )
+            finally:
+                final_model.unlink(missing_ok=True)
             if self.config.compute_errors:
                 logger.info("Computing parameter uncertainties")
                 stellar_class = "giant" if self.config.is_giant else "dwarf"
