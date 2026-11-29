@@ -193,7 +193,11 @@ def determine_abundances(
     for ion_name, (mean_ab, std_ab, n_lines) in raw_abundances.items():
         # Map ion name to element for solar reference
         element = _ion_to_element(ion_name)
-        solar = SOLAR_ABUNDANCE.get(element, 0.0)
+        solar = SOLAR_ABUNDANCE.get(element)
+        if solar is None:
+            # No solar value: [X/H] is undefined. Never report A(X) as [X/H].
+            logger.warning("No solar abundance for %s: [X/H] reported as NaN", ion_name)
+            solar = float("nan")
 
         abundances[ion_name] = ElementAbundance(
             element=ion_name,
@@ -512,9 +516,10 @@ def _blends_once(
 
 
 def _ion_to_element(ion_name: str) -> str:
-    """Extract element name from ion name: 'NaI' → 'Na', 'TiII' → 'Ti'."""
-    # Find where the Roman numerals start
-    for i, c in enumerate(ion_name):
-        if c == "I" or c == "V":
-            return ion_name[:i]
-    return ion_name
+    """Extract element name from ion name: 'NaI' → 'Na', 'TiII' → 'Ti', 'VI' → 'V'.
+
+    The element symbol is the leading capital plus an optional lower-case
+    letter; whatever follows is the ionisation stage. (Cutting at the first
+    'I' or 'V' turned vanadium, 'VI', into ''.)"""
+    m = re.match(r"[A-Z][a-z]?", ion_name)
+    return m.group(0) if m else ion_name

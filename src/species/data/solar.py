@@ -7,6 +7,7 @@ from __future__ import annotations
 
 # Atomic numbers for elements used in abundance analysis
 ELEMENTS: dict[str, float] = {
+    "Li": 3.0,
     "C": 6.0,
     "N": 7.0,
     "O": 8.0,
@@ -33,6 +34,7 @@ ELEMENTS: dict[str, float] = {
 # Solar abundances on the A(X) = log(N_X/N_H) + 12 scale
 # Source: Asplund, Grevesse, Sauval & Scott (2009), ARA&A 47, 481
 SOLAR_ABUNDANCE: dict[str, float] = {
+    "Li": 1.05,  # photospheric (the meteoritic value is 3.26)
     "C": 8.43,
     "N": 7.83,
     "O": 8.69,

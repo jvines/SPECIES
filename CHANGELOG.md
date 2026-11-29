@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **[Li/H] is on the solar scale.** The Li I 6707 doublet was added to
+  `lines_ab.dat` without a solar Li value, so the abundance step reported
+  A(Li) - 0 as [Li/H]. Li now has the Asplund et al. (2009) photospheric
+  value (1.05), and an ion with no solar value gets NaN and a warning instead
+  of a silent 0. Ion names map to elements by symbol, so vanadium ('VI') no
+  longer maps to ''.
+
 ## 4.4.1 — 2026-11-27
 
 ### Fixed
