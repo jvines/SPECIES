@@ -2,7 +2,7 @@
 
 Builds the previous pinned moog17scat commit (53d3f64, no optimisation, formatted
 Barklem read) and the current pinned commit (-O2 -ffp-contract=off, binary
-Barklem read, no shell-outs) side by side, runs ``abfind`` on 54 interpolated
+Barklem read, no shell-outs) side by side, runs ``abfind`` on 90 interpolated
 atmospheres (dwarfs, giants, F stars) and requires the ``summary.out`` files to
 match byte for byte.
 
@@ -12,66 +12,25 @@ when any of these is unavailable.
 """
 from __future__ import annotations
 
-import os
-import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from species.cli import MOOG_PINNED_COMMIT, _MOOG_BARKLEM_BIN, _patch_moog_path
+from species.cli import _MOOG_BARKLEM_BIN
 from species.moog.atmosphere_grid import AtmosphereGrid
 from species.moog.wrapper import MOOGRunner
 
-OLD_COMMIT = "53d3f645f18c1acfb568c5ed7ea0c4e4551ef5e5"
-REPO_URL = "https://github.com/jvines/moog17scat.git"
 LINELIST = Path(__file__).resolve().parents[1] / "src/species/data/linelists/linelist.dat"
 
-# (label, Teff range, logg, [Fe/H] range, vt range); 18 models each
+# (label, Teff range, logg, [Fe/H] range, vt range); 30 models each
 CLASSES = (
     ("dwarf", (5500.0, 6100.0), 4.4, (-0.5, 0.3), (0.8, 1.5)),
     ("giant", (4200.0, 4800.0), 2.0, (-0.8, 0.1), (1.2, 2.2)),
     ("F", (6400.0, 6900.0), 4.2, (-0.3, 0.2), (1.4, 2.4)),
 )
-N_PER_CLASS = 18
-
-
-def _build(src: str, commit: str, dest: Path) -> Path:
-    subprocess.run(["git", "clone", "-q", src, str(dest)], check=True,
-                   capture_output=True, timeout=300)
-    subprocess.run(["git", "checkout", "-q", commit], cwd=dest, check=True,
-                   capture_output=True)
-    if commit == OLD_COMMIT:
-        # The old commit predates the "$ edit descriptor needs a comma" fix, so
-        # on gfortran >= 14 it dies in its first screen message. Apply that
-        # text-formatting-only fix so the reference binary runs at all.
-        for f in ("Getasci.f", "Makeplot.f", "Putasci.f", "Writenumber.f"):
-            p = dest / f
-            p.write_text(p.read_text().replace("$)'", ",$)'"))
-    _patch_moog_path(dest)
-    subprocess.run(["make"], cwd=dest, check=True, capture_output=True, timeout=900)
-    assert (dest / "MOOGSILENT").exists()
-    return dest
-
-
-@pytest.fixture(scope="module")
-def builds():
-    for tool in ("gfortran", "make", "git"):
-        if shutil.which(tool) is None:
-            pytest.skip(f"{tool} not available")
-    src = os.environ.get("SPECIES_MOOG_SRC", REPO_URL)
-    root = Path(tempfile.mkdtemp(prefix="mb_", dir="/tmp"))
-    try:
-        try:
-            old = _build(src, OLD_COMMIT, root / "old")
-            new = _build(src, MOOG_PINNED_COMMIT, root / "new")
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
-            pytest.skip(f"cannot build MOOG from {src}: {e}")
-        yield old, new
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
+N_PER_CLASS = 30
 
 
 def _write_linelist(path: Path, rng: np.random.Generator) -> int:
@@ -93,7 +52,7 @@ def test_new_build_installed_files(builds):
         assert (new / name).exists()
 
 
-def test_summary_byte_identical_on_54_models(builds, tmp_path, monkeypatch):
+def test_summary_byte_identical_on_90_models(builds, tmp_path, monkeypatch):
     # MOOG reads file names into 80-character buffers; a macOS $TMPDIR is longer.
     monkeypatch.setattr(tempfile, "tempdir", "/tmp")
     old, new = builds
@@ -121,3 +80,35 @@ def test_summary_byte_identical_on_54_models(builds, tmp_path, monkeypatch):
                 assert outs[0] == outs[1], f"{label} Teff={teff:.0f} [Fe/H]={feh:.2f}"
                 n += 1
     assert n == 3 * N_PER_CLASS >= 50
+
+
+SYNTH_LINES = """MOOG synth linelist
+  6027.05    26.0         4.08     -1.090
+  6151.62    26.0         2.18     -3.300
+  6165.36    26.0         4.14     -1.460
+  6705.10    26.0         4.61     -0.980
+  6767.77    28.0         1.83     -2.170
+"""
+
+
+def test_synth_smoothed_byte_identical(builds, tmp_path, monkeypatch):
+    """``synth`` goes through ``expint``, which caches its last result in locals.
+
+    Without SAVE the -O2 build printed overflow stars for the empty wings of the
+    spectrum and ``smooth`` died on them; the -O0 build did not.
+    """
+    monkeypatch.setattr(tempfile, "tempdir", "/tmp")
+    old, new = builds
+    linelist = tmp_path / "synth_lines.txt"
+    linelist.write_text(SYNTH_LINES)
+    grid = AtmosphereGrid.get(new)
+    model = tmp_path / "m.atm"
+    outs = []
+    for d in (old, new):
+        assert grid.interpolate_and_write(5777.0, 4.44, 0.0, 1.0, model)
+        r = MOOGRunner(moog_binary=str(d / "MOOGSILENT"), moog_data_dir=d)
+        smoothed = r.run_synth(model, linelist, wave_start=6024.05, wave_end=6030.05,
+                               species_ids=[26.0], abundances=[0.0])
+        outs.append(smoothed.read_bytes())
+    assert len(outs[0]) > 1000
+    assert outs[0] == outs[1]
