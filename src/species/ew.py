@@ -106,6 +106,13 @@ class LineList:
         )
 
 
+def mc_seed(wavelength: float) -> int:
+    """Seed for a line's Monte Carlo draws: its wavelength in mA, so every line
+    gets its own fixed stream and results do not depend on the order lines are
+    processed in (or on which worker process measures them)."""
+    return int(round(float(wavelength) * 1000.0))
+
+
 # ---------------------------------------------------------------------------
 # Gaussian fitting components
 # ---------------------------------------------------------------------------
@@ -129,16 +136,29 @@ class SingleGaussian:
         return -self.__call__(x).sum() * cdelt * 1000.0
 
     def ew_distribution(
-        self, x: np.ndarray, cdelt: float, n_samples: int = _N_MC_SAMPLES
+        self,
+        x: np.ndarray,
+        cdelt: float,
+        n_samples: int = _N_MC_SAMPLES,
+        rng: np.random.Generator | None = None,
     ) -> np.ndarray:
         """Monte Carlo EW distribution from parameter uncertainties.
 
         Vectorized: computes all N samples in a single numpy broadcast
         operation instead of looping. ~50-100x faster than the original.
+
+        ``rng`` defaults to a generator seeded from the line centre, so the
+        same fit always gives the same distribution. It used to draw from the
+        unseeded global numpy state: the EW error, and with it the
+        ``ew_err / ew > 0.5`` cut in :func:`select_moog_lines`, changed from
+        run to run, so two analyses of one spectrum could fit different line
+        sets (seen on the solar HARPS spectrum: Fe I 5811.91 in or out).
         """
-        dist_a = np.random.normal(self.a, max(self.err_a, 1e-10), n_samples)
-        dist_m = np.random.normal(self.m, max(self.err_m, 1e-10), n_samples)
-        dist_s = np.random.normal(self.s, max(self.err_s, 1e-10), n_samples)
+        if rng is None:
+            rng = np.random.default_rng(mc_seed(self.m))
+        dist_a = rng.normal(self.a, max(self.err_a, 1e-10), n_samples)
+        dist_m = rng.normal(self.m, max(self.err_m, 1e-10), n_samples)
+        dist_s = rng.normal(self.s, max(self.err_s, 1e-10), n_samples)
 
         # Shape: (n_samples, n_wavelengths) via broadcasting
         # dist_*[:, None] = (N, 1), x[None, :] = (1, M) → (N, M)
@@ -714,7 +734,7 @@ def _measure_single_line(
         x_valid = lw.wave[valid] if not np.all(valid) else lw.wave
         cdelt = lw.cdelt
         ew_value = comp.ew(x_valid, cdelt)
-        ew_dist = comp.ew_distribution(x_valid, cdelt)
+        ew_dist = comp.ew_distribution(x_valid, cdelt, rng=np.random.default_rng(mc_seed(line_wl)))
 
         if len(ew_dist) == 0:
             return EWResult(

@@ -491,12 +491,18 @@ def _monte_carlo_error(
     v_grid: np.ndarray,
     chi2: np.ndarray,
     n_trials: int = 500,
+    rng: np.random.Generator | None = None,
 ) -> float:
     """Estimate vsini error via Monte Carlo noise perturbation.
 
     Adds Gaussian noise to the observed spectrum and re-finds the
-    chi-squared minimum for each realization.
+    chi-squared minimum for each realization. ``rng`` defaults to a generator
+    seeded from the line's central wavelength, so a rerun gives the same error
+    (it used the unseeded global numpy state).
     """
+    if rng is None:
+        rng = np.random.default_rng(
+            int(round(float(wavelength[min(max(center_idx, 0), len(wavelength) - 1)]) * 1000.0)))
     ci0 = max(center_idx - radius, 0)
     ci1 = min(center_idx + radius + 1, len(flux_norm))
     segment = flux_norm[ci0:ci1]
@@ -508,10 +514,10 @@ def _monte_carlo_error(
     noise_scale = np.abs(segment) / snr
 
     for i in range(n_trials):
-        noisy = segment + np.random.normal(0, noise_scale)
+        noisy = segment + rng.normal(0, noise_scale)
         # Re-evaluate chi2 with noisy data (approximate: scale original chi2)
         scale = np.sum((noisy - segment) ** 2) / max(np.sum(segment ** 2), 1e-10)
-        noisy_chi2 = chi2 * (1.0 + np.random.normal(0, max(scale, 0.01), len(chi2)))
+        noisy_chi2 = chi2 * (1.0 + rng.normal(0, max(scale, 0.01), len(chi2)))
         noisy_chi2 = np.abs(noisy_chi2)
 
         try:
