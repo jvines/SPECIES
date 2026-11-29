@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import OrderedDict
 from pathlib import Path
 from typing import ClassVar
 
@@ -22,6 +23,8 @@ logger = logging.getLogger(__name__)
 # Number of layers and columns in ATLAS9 Kurucz models
 _N_LAYERS = 72
 _N_COLUMNS = 9
+# Grid columns written to each layer row of a MOOG KURUCZ model
+_N_INTERP_COLUMNS = 7
 
 # MOOG molecular equilibrium species
 _MOOG_MOLECULES = (
@@ -130,21 +133,19 @@ class AtmosphereGrid:
         if not inside:
             return False
 
-        # 3D linear interpolation for all 7 columns at once
-        # Use cached interpolator when the same grid neighborhood is reused
-        # (common during iterative convergence where parameters change slightly)
-        points = np.column_stack([t_sel, g_sel, m_sel])
+        # 3D linear interpolation of all 7 columns through ONE triangulation.
+        #
+        # The seven columns share their vertices, so one LinearNDInterpolator
+        # over the stacked (n_nodes, 7 * n_layers) values gives bit-identical
+        # numbers to seven separate ones (same Delaunay, same barycentric
+        # weights, same per-value sum) at a seventh of the qhull cost.
+        idx = np.flatnonzero(mask)
+        interp = self._get_interpolator(idx, t_sel, g_sel, m_sel)
         xi = np.array([[teff, logg, feh]])
-
-        columns: list[np.ndarray] = []
-        for col_key in ("col0", "col1", "col2", "col3", "col4", "col5", "col6"):
-            interp = self._get_interpolator(
-                tuple(map(tuple, points)), col_key, g[col_key][mask], points,
-            )
-            col = interp(xi).ravel()
-            if not np.all(np.isfinite(col)):
-                return False
-            columns.append(col)
+        flat = interp(xi).ravel()
+        if not np.all(np.isfinite(flat)):
+            return False
+        columns = flat.reshape(_N_INTERP_COLUMNS, -1)
 
         n_layers = len(columns[0])
 
@@ -169,36 +170,50 @@ class AtmosphereGrid:
 
         return True
 
-    # Manual cache for interpolators (keyed by grid neighborhood hash + column)
-    _interp_cache: ClassVar[dict[tuple, LinearNDInterpolator]] = {}
-    _interp_cache_maxsize: ClassVar[int] = 56  # 7 columns × 8 neighborhoods
+    # Interpolators per grid neighbourhood, least recently used first. One
+    # entry holds the triangulation of the neighbourhood and the stacked
+    # values of its nodes (at most a few hundred kB). A sampler walking a
+    # posterior crosses many neighbourhoods -- the selection window moves at
+    # every node +-301 K / +-0.501 dex -- and with room for only eight, as
+    # before, most calls rebuilt seven triangulations (~0.15 s).
+    _interp_cache_maxsize: ClassVar[int] = 128
 
     def _get_interpolator(
         self,
-        points_key: tuple,
-        col_key: str,
-        values: np.ndarray,
-        points: np.ndarray,
+        idx: np.ndarray,
+        t_sel: np.ndarray,
+        g_sel: np.ndarray,
+        m_sel: np.ndarray,
     ) -> LinearNDInterpolator:
-        """Get or create a cached LinearNDInterpolator for a grid neighborhood.
+        """Cached LinearNDInterpolator for the grid nodes ``idx``.
 
-        The cache key is a hash of the grid vertices + column name. When
-        consecutive iterations select the same nearby grid points (common
-        during convergence), the triangulation is reused.
+        Keyed by the node indices themselves, so two neighbourhoods can never
+        share an entry (the old key was a hash of the coordinates). The cache
+        belongs to the instance, so a second grid cannot be served another
+        grid's interpolator.
         """
-        # Use hash of points_key for speed (tuple of tuples is hashable)
-        cache_key = (hash(points_key), col_key)
-        if cache_key in self._interp_cache:
-            return self._interp_cache[cache_key]
-
-        # Evict oldest if cache is full
-        if len(self._interp_cache) >= self._interp_cache_maxsize:
-            oldest = next(iter(self._interp_cache))
-            del self._interp_cache[oldest]
-
-        interp = LinearNDInterpolator(points, values, rescale=True)
-        self._interp_cache[cache_key] = interp
+        cache = self.__dict__.setdefault("_interp_cache", OrderedDict())
+        key = idx.tobytes()
+        interp = cache.get(key)
+        if interp is not None:
+            cache.move_to_end(key)
+            return interp
+        points = np.column_stack([t_sel, g_sel, m_sel])
+        interp = LinearNDInterpolator(points, self._stacked_columns()[idx], rescale=True)
+        cache[key] = interp
+        if len(cache) > self._interp_cache_maxsize:
+            cache.popitem(last=False)
         return interp
+
+    def _stacked_columns(self) -> np.ndarray:
+        """(n_nodes, 7 * n_layers) array of the seven model columns, built once."""
+        stacked = self.__dict__.get("_stacked")
+        if stacked is None:
+            g = self.grid
+            stacked = np.ascontiguousarray(np.concatenate(
+                [g[f"col{i}"] for i in range(_N_INTERP_COLUMNS)], axis=1))
+            self._stacked = stacked
+        return stacked
 
     # ------------------------------------------------------------------
     # Grid loading
