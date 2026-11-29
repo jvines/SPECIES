@@ -11,6 +11,13 @@
   of a silent 0. Ion names map to elements by symbol, so vanadium ('VI') no
   longer maps to ''.
 
+- **The solvers honour `boundaries` and `hold`.** The Broyden solver (the
+  default) accepted `boundaries` and ignored it, so the analyzer's boundary
+  override did nothing; the simplex ignored both `hold` and the Teff/log g/vt
+  boundaries. Broyden now replaces its box rows by name; the simplex keeps held
+  parameters at their start value (a held [Fe/H] is not iterated) and rejects
+  trial points outside the box.
+
 ## 4.4.1 — 2026-11-27
 
 ### Fixed
