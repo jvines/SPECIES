@@ -119,6 +119,19 @@ class Settings(BaseSettings):
     n_cores: int = 1
 
     @model_validator(mode="after")
+    def _warn_odr_read_mode(self) -> Settings:
+        """``read_mode="odr"`` is accepted for compatibility with the original
+        SPECIES, but the ODR slope fit is not implemented: the parser uses
+        linregress. Say so instead of doing it silently."""
+        if self.read_mode == "odr":
+            import warnings
+            warnings.warn(
+                'read_mode="odr" is not implemented; the EP/RW slopes are fitted '
+                'with linregress (read_mode="linearregression")',
+                UserWarning, stacklevel=2)
+        return self
+
+    @model_validator(mode="after")
     def _resolve_package_data(self) -> Settings:
         """Fill in bundled data paths for any that were not explicitly set."""
         pkg = _pkg_data()
