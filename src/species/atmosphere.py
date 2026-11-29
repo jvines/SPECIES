@@ -152,6 +152,8 @@ class _ConvergenceState:
         self.change = "metallicity"
         self.change_prev = "metallicity"
         self.history: list[list[float]] = []
+        # Seeded, so a fit that needs the failure perturbation is repeatable.
+        self._rng = np.random.default_rng(0)
         self._last_result: AbfindResult | None = None  # Track latest MOOG result
         # Diagnostics (see AtmosphericParameters)
         self.n_moog_calls = 0
@@ -228,7 +230,7 @@ class _ConvergenceState:
             return
         for p in self.params.values():
             if not p.hold:
-                new_val = np.random.normal(p.value, p.width)
+                new_val = self._rng.normal(p.value, p.width)
                 new_val = np.clip(new_val, p.bounds[0], p.bounds[1])
                 p.value = float(new_val)
                 p.ranges = [-999.0, -999.0] if len(p.ranges) == 2 else [-999.0, -999.0, p.value]
