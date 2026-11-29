@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Performance
+
+- **Faster MOOG build.** `species install-moog` now builds moog17scat 2f321a3:
+  `-O2 -ffp-contract=off`, the Barklem tables read from binary copies written
+  by `barkbin`, no `rm`/`clear` shell-outs in silent mode, and `$` edit
+  descriptors that current gfortran accepts. Summaries are byte-identical to
+  the old build (tests/test_moog_build_identity.py, 54 models), at about 2.7 to
+  4 times less CPU per `abfind` call.
+- **One triangulation per atmosphere neighbourhood**, 128 cached neighbourhoods:
+  an interpolation cache miss costs 4.6 ms instead of 22 ms.
+- **Rest frame and EW cache.** The CCF rest frame and the measured EWs (Fe and
+  abundance line lists) are stored in `<output_dir>/cache` and reused when the
+  spectrum, line list, resolution, vsini/vmac, mask and measurement code are
+  unchanged. `--recompute` (`Settings.recompute`) forces a recomputation;
+  `--no-cache` (`use_cache=False`) neither reads nor writes. `ew-only` now
+  passes the resolving power and vsini/vmac like `analyze`.
+
 ### Fixed
 
 - **[Li/H] is on the solar scale.** The Li I 6707 doublet was added to
