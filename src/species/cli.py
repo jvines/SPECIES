@@ -18,8 +18,10 @@ from pathlib import Path
 # moog17scat commit that ``species install-moog`` builds. It compiles with
 # ``-O2 -ffp-contract=off`` and writes binary copies of the Barklem tables
 # (``barkbin``); output is byte-identical to the older -O0 build (53d3f64),
-# at 2.9-4x less CPU per call.
-MOOG_PINNED_COMMIT = "2f321a3d182f4fc063dae6150936d3c6c546a9d5"
+# at 2.9-4x less CPU per call. It also SAVEs the locals of ``expint``, which
+# cached its last result in stack slots that -O2 does not preserve (synth
+# depths came out as overflow stars and ``smooth`` died reading them).
+MOOG_PINNED_COMMIT = "61a65ab374a2dcd63f02d5511814c398d3b0e5e0"
 
 
 def main(argv: list[str] | None = None) -> int:
