@@ -18,7 +18,8 @@ def test_determine_abundances_forwards_broadening(monkeypatch):
 
     monkeypatch.setattr(ab, "measure_equivalent_widths", fake_measure)
     params = SimpleNamespace(converged=True)
-    cfg = SimpleNamespace(linelist_ab_path="x")
+    cfg = SimpleNamespace(linelist_ab_path="x", use_cache=False, recompute=False,
+                          cache_dir=None, output_dir=".")
     out = ab.determine_abundances(params, np.ones(3), np.ones(3), 100.0, cfg,
                                   None, None, resolution=115000.0, vsini=10.6,
                                   vmac=3.0)

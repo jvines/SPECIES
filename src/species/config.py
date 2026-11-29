@@ -115,6 +115,21 @@ class Settings(BaseSettings):
     # -- MOOG tuning ---------------------------------------------------------
     moog_timeout: int = Field(default=300, description="MOOG subprocess timeout in seconds.")
 
+    # -- Cache ---------------------------------------------------------------
+    use_cache: bool = Field(
+        default=True,
+        description="Reuse the CCF rest frame and the measured equivalent widths of "
+        "an earlier run when spectrum, line list and settings are unchanged.",
+    )
+    recompute: bool = Field(
+        default=False,
+        description="Force the rest frame and the EWs to be recomputed (and the "
+        "cache overwritten).",
+    )
+    cache_dir: Path | None = Field(
+        default=None, description="Cache directory (default: <output_dir>/cache).",
+    )
+
     # -- Parallelization -----------------------------------------------------
     n_cores: int = 1
 

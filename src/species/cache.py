@@ -131,10 +131,10 @@ def cached_rest_frame(spec, mask_path, cache_dir: Path | None, *, enabled: bool 
 
 
 def cached_ew_measurement(
-    wavelength, flux, snr, linelist_path, cache_dir: Path | None, tag: str, *,
+    measure, wavelength, flux, snr, linelist_path, cache_dir: Path | None, tag: str, *,
     enabled: bool = True, recompute: bool = False, **kwargs,
 ):
-    """``measure_equivalent_widths`` with an on-disk cache.
+    """``measure`` (``species.ew.measure_equivalent_widths``) with an on-disk cache.
 
     ``tag`` names the entry (one per line list: ``"ew_fe"``, ``"ew_ab"``).
     ``kwargs`` are the measurement settings (resolution, vsini, vmac, ...) and
@@ -143,8 +143,7 @@ def cached_ew_measurement(
     from species import ew as ew_module
 
     if not enabled or cache_dir is None:
-        return ew_module.measure_equivalent_widths(
-            wavelength, flux, snr, linelist_path, **kwargs)
+        return measure(wavelength, flux, snr, linelist_path, **kwargs)
 
     key = make_key(
         wavelength, flux, np.asarray(snr, dtype=float), file_digest(linelist_path),
@@ -156,7 +155,17 @@ def cached_ew_measurement(
         logger.info("Equivalent widths (%s) loaded from cache", tag)
         return hit
 
-    results = ew_module.measure_equivalent_widths(
-        wavelength, flux, snr, linelist_path, **kwargs)
+    results = measure(wavelength, flux, snr, linelist_path, **kwargs)
     _store(path, key, results)
     return results
+
+
+def star_cache_dir(config, output_dir: Path | str | None, star_name: str = "") -> Path:
+    """Cache directory of one star.
+
+    ``<output_dir>/cache`` by default. With an explicit ``config.cache_dir``,
+    which may be shared by a whole batch, each star gets its own subdirectory.
+    """
+    if getattr(config, "cache_dir", None) is not None:
+        return Path(config.cache_dir) / (star_name or "unnamed")
+    return Path(output_dir or config.output_dir) / "cache"

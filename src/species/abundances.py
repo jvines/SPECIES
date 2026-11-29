@@ -26,6 +26,7 @@ import numpy as np
 from astropy.stats import sigma_clip
 
 from species.atmosphere import AtmosphericParameters
+from species.cache import cached_ew_measurement, star_cache_dir
 from species.config import Settings
 from species.data.solar import ELEMENTS, SOLAR_ABUNDANCE
 from species.ew import (
@@ -77,6 +78,7 @@ def determine_abundances(
     vsini: float = 0.0,
     vmac: float = 0.0,
     output_dir: Path | None = None,
+    star_name: str = "",
 ) -> dict[str, ElementAbundance]:
     """Determine chemical abundances from a multi-element line list.
 
@@ -105,6 +107,8 @@ def determine_abundances(
         for the iron lines. Before, the abundance lines always got the fixed
         0.10 A bound, so a rotator kept its Fe lines (when vsini was given) but
         lost nearly every other element.
+    star_name
+        Names the star's directory in a shared ``config.cache_dir``.
     output_dir
         Where the MOOG abundance line list is written: the star's own output
         directory. Defaults to ``config.output_dir``, which every star of a
@@ -122,8 +126,10 @@ def determine_abundances(
 
     # 1. Measure EWs for the abundance linelist
     logger.info("Measuring EWs for abundance linelist")
-    ew_results = measure_equivalent_widths(
-        wavelength, flux, snr, config.linelist_ab_path,
+    ew_results = cached_ew_measurement(
+        measure_equivalent_widths, wavelength, flux, snr, config.linelist_ab_path,
+        star_cache_dir(config, output_dir, star_name), "ew_ab",
+        enabled=config.use_cache, recompute=config.recompute,
         resolution=resolution, vsini=vsini, vmac=vmac,
     )
     valid_ew = [r for r in ew_results if r.is_valid]

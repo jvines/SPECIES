@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     p_analyze.add_argument("--no-abundances", action="store_true", help="Skip chemical abundances")
     p_analyze.add_argument("--no-errors", action="store_true", help="Skip error propagation")
     p_analyze.add_argument("--no-restframe", action="store_true", help="Skip rest-frame correction")
+    p_analyze.add_argument("--recompute", action="store_true", help="Redo the rest frame and the EWs even if cached for these inputs")
+    p_analyze.add_argument("--no-cache", action="store_true", help="Neither read nor write the rest-frame/EW cache")
     p_analyze.add_argument("--method", choices=["broyden", "per_parameter", "downhill_simplex"], default=None)
     p_analyze.add_argument("--format", choices=["ascii", "fits", "both"], default="both", help="Output format")
     p_analyze.add_argument("-v", "--verbose", action="store_true")
@@ -52,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     p_ew.add_argument("spectrum", type=Path, help="Path to spectrum (FITS, or MAROON-X .hd5)")
     p_ew.add_argument("--instrument", "-i", default=None)
     p_ew.add_argument("--output", "-o", type=Path, default=Path("./output"))
+    p_ew.add_argument("--recompute", action="store_true", help="Redo the rest frame and the EWs even if cached")
+    p_ew.add_argument("--no-cache", action="store_true", help="Neither read nor write the cache")
     p_ew.add_argument("-v", "--verbose", action="store_true")
 
     # --- install-moog ---
@@ -107,6 +111,8 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
     config = Settings()
     if args.method:
         config.minimization = args.method
+    config.recompute = args.recompute
+    config.use_cache = not args.no_cache
 
     configure_kwargs = dict(
         is_giant=args.giant,
@@ -206,6 +212,8 @@ def _cmd_ew_only(args: argparse.Namespace) -> int:
     from species.config import Settings
 
     config = Settings()
+    config.recompute = args.recompute
+    config.use_cache = not args.no_cache
     spec = Spectrum.from_fits(args.spectrum, instrument=args.instrument)
     analyzer = Analyzer(spec, output_dir=args.output, config=config)
 
