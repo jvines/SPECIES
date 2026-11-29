@@ -76,6 +76,7 @@ def determine_abundances(
     resolution: float = 0.0,
     vsini: float = 0.0,
     vmac: float = 0.0,
+    output_dir: Path | None = None,
 ) -> dict[str, ElementAbundance]:
     """Determine chemical abundances from a multi-element line list.
 
@@ -104,6 +105,11 @@ def determine_abundances(
         for the iron lines. Before, the abundance lines always got the fixed
         0.10 A bound, so a rotator kept its Fe lines (when vsini was given) but
         lost nearly every other element.
+    output_dir
+        Where the MOOG abundance line list is written: the star's own output
+        directory. Defaults to ``config.output_dir``, which every star of a
+        batch shares -- there one star's list overwrote another's, and in a
+        parallel batch a star could be analysed with another star's EWs.
 
     Returns
     -------
@@ -137,7 +143,7 @@ def determine_abundances(
     # components (synthesis satellites, fine-structure pairs) are folded into
     # the strongest one instead of each being handed the whole feature's EW.
     single, ab_linelist = fold_unresolved_blends(single, ab_linelist, params.teff)
-    moog_ab_path = config.output_dir / "moog_ab_linelist.txt"
+    moog_ab_path = Path(output_dir or config.output_dir) / "moog_ab_linelist.txt"
     create_moog_linelist(single, ab_linelist, moog_ab_path, **_EW_CUTS)
     hfs_groups = _hfs_groups(split, ab_linelist, hfs_table)
 
