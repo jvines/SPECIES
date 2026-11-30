@@ -115,8 +115,36 @@ class Settings(BaseSettings):
     # -- MOOG tuning ---------------------------------------------------------
     moog_timeout: int = Field(default=300, description="MOOG subprocess timeout in seconds.")
 
+    # -- Cache ---------------------------------------------------------------
+    use_cache: bool = Field(
+        default=True,
+        description="Reuse the CCF rest frame and the measured equivalent widths of "
+        "an earlier run when spectrum, line list and settings are unchanged.",
+    )
+    recompute: bool = Field(
+        default=False,
+        description="Force the rest frame and the EWs to be recomputed (and the "
+        "cache overwritten).",
+    )
+    cache_dir: Path | None = Field(
+        default=None, description="Cache directory (default: <output_dir>/cache).",
+    )
+
     # -- Parallelization -----------------------------------------------------
     n_cores: int = 1
+
+    @model_validator(mode="after")
+    def _warn_odr_read_mode(self) -> Settings:
+        """``read_mode="odr"`` is accepted for compatibility with the original
+        SPECIES, but the ODR slope fit is not implemented: the parser uses
+        linregress. Say so instead of doing it silently."""
+        if self.read_mode == "odr":
+            import warnings
+            warnings.warn(
+                'read_mode="odr" is not implemented; the EP/RW slopes are fitted '
+                'with linregress (read_mode="linearregression")',
+                UserWarning, stacklevel=2)
+        return self
 
     @model_validator(mode="after")
     def _resolve_package_data(self) -> Settings:

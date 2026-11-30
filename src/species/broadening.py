@@ -160,9 +160,14 @@ class BroadeningFitter:
             except Exception:
                 logger.debug("Line %.2f: vsini fit failed", wl, exc_info=True)
 
-        # Cleanup shared model
+        # Cleanup shared model and the synthesis line list (a temporary file
+        # that used to outlive every run)
         if model_path.exists():
             model_path.unlink(missing_ok=True)
+        synth_ll = getattr(self, "_synth_linelist_path", None)
+        if synth_ll is not None:
+            Path(synth_ll).unlink(missing_ok=True)
+            self._synth_linelist_path = None
 
         # 4. Combine results
         result = _combine_results(vsini_arr, err_vsini_arr, vmac_arr, err_vmac_arr)
@@ -274,7 +279,7 @@ class BroadeningFitter:
         MOOG synth expects: wavelength  species  EP  loggf
         The bundled linelist_vsini.dat has headers and named columns.
         """
-        if hasattr(self, '_synth_linelist_path') and self._synth_linelist_path.exists():
+        if getattr(self, '_synth_linelist_path', None) is not None and self._synth_linelist_path.exists():
             return self._synth_linelist_path
 
         from astropy.io import ascii as asc
@@ -491,12 +496,18 @@ def _monte_carlo_error(
     v_grid: np.ndarray,
     chi2: np.ndarray,
     n_trials: int = 500,
+    rng: np.random.Generator | None = None,
 ) -> float:
     """Estimate vsini error via Monte Carlo noise perturbation.
 
     Adds Gaussian noise to the observed spectrum and re-finds the
-    chi-squared minimum for each realization.
+    chi-squared minimum for each realization. ``rng`` defaults to a generator
+    seeded from the line's central wavelength, so a rerun gives the same error
+    (it used the unseeded global numpy state).
     """
+    if rng is None:
+        rng = np.random.default_rng(
+            int(round(float(wavelength[min(max(center_idx, 0), len(wavelength) - 1)]) * 1000.0)))
     ci0 = max(center_idx - radius, 0)
     ci1 = min(center_idx + radius + 1, len(flux_norm))
     segment = flux_norm[ci0:ci1]
@@ -508,10 +519,10 @@ def _monte_carlo_error(
     noise_scale = np.abs(segment) / snr
 
     for i in range(n_trials):
-        noisy = segment + np.random.normal(0, noise_scale)
+        noisy = segment + rng.normal(0, noise_scale)
         # Re-evaluate chi2 with noisy data (approximate: scale original chi2)
         scale = np.sum((noisy - segment) ** 2) / max(np.sum(segment ** 2), 1e-10)
-        noisy_chi2 = chi2 * (1.0 + np.random.normal(0, max(scale, 0.01), len(chi2)))
+        noisy_chi2 = chi2 * (1.0 + rng.normal(0, max(scale, 0.01), len(chi2)))
         noisy_chi2 = np.abs(noisy_chi2)
 
         try:

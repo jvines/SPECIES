@@ -152,6 +152,8 @@ class _ConvergenceState:
         self.change = "metallicity"
         self.change_prev = "metallicity"
         self.history: list[list[float]] = []
+        # Seeded, so a fit that needs the failure perturbation is repeatable.
+        self._rng = np.random.default_rng(0)
         self._last_result: AbfindResult | None = None  # Track latest MOOG result
         # Diagnostics (see AtmosphericParameters)
         self.n_moog_calls = 0
@@ -228,7 +230,7 @@ class _ConvergenceState:
             return
         for p in self.params.values():
             if not p.hold:
-                new_val = np.random.normal(p.value, p.width)
+                new_val = self._rng.normal(p.value, p.width)
                 new_val = np.clip(new_val, p.bounds[0], p.bounds[1])
                 p.value = float(new_val)
                 p.ranges = [-999.0, -999.0] if len(p.ranges) == 2 else [-999.0, -999.0, p.value]
@@ -711,6 +713,19 @@ class AtmosphereFitter:
     # `hold` can be mapped onto vector positions without re-deriving it.
     _SOLVER_PARAM_ORDER = ("temperature", "gravity", "metallicity", "velocity")
 
+    @classmethod
+    def _broyden_bounds(cls, boundaries: dict[str, tuple[float, float]] | None) -> np.ndarray:
+        """The Broyden box: ``_BOUNDS`` with the caller's ``boundaries``
+        (by parameter name) replacing the matching rows."""
+        b = cls._BOUNDS.copy()
+        for name, (lo, hi) in (boundaries or {}).items():
+            if name not in cls._SOLVER_PARAM_ORDER:
+                raise ValueError(f"unknown parameter in boundaries: {name!r}")
+            if not lo < hi:
+                raise ValueError(f"empty boundary for {name}: ({lo}, {hi})")
+            b[cls._SOLVER_PARAM_ORDER.index(name)] = (float(lo), float(hi))
+        return b
+
     def _fit_broyden(
         self,
         linelist_path: Path,
@@ -731,7 +746,10 @@ class AtmosphereFitter:
         """
         feh0, teff0, logg0, vt0 = initial
         params = np.array([teff0, logg0, feh0, vt0], dtype=float)
-        params = np.clip(params, self._BOUNDS[:, 0], self._BOUNDS[:, 1])
+        # `boundaries` was accepted and never used here, so the analyzer's
+        # boundary override did nothing under the default (Broyden) method.
+        bounds = self._broyden_bounds(boundaries)
+        params = np.clip(params, bounds[:, 0], bounds[:, 1])
         n_calls = 0
         last_result: AbfindResult | None = None
         diag: dict = {"status": None, "resid": None, "cap": False}
@@ -793,11 +811,11 @@ class AtmosphereFitter:
             for j in idx:
                 p_pert = params.copy()
                 p_pert[j] += self._FD_STEPS[j]
-                p_pert = np.clip(p_pert, self._BOUNDS[:, 0], self._BOUNDS[:, 1])
+                p_pert = np.clip(p_pert, bounds[:, 0], bounds[:, 1])
                 step = p_pert[j] - params[j]
                 if abs(step) < 1e-10:
                     p_pert[j] = params[j] - self._FD_STEPS[j]
-                    p_pert = np.clip(p_pert, self._BOUNDS[:, 0], self._BOUNDS[:, 1])
+                    p_pert = np.clip(p_pert, bounds[:, 0], bounds[:, 1])
                     step = p_pert[j] - params[j]
                 f_pert, _ = moog_func(p_pert)
                 n_calls += 1
@@ -830,7 +848,7 @@ class AtmosphereFitter:
                     delta *= scale
 
                 # Take step with box constraint projection
-                params_new = np.clip(params + delta, self._BOUNDS[:, 0], self._BOUNDS[:, 1])
+                params_new = np.clip(params + delta, bounds[:, 0], bounds[:, 1])
                 f_new, result_new = moog_func(params_new)
                 n_calls += 1
 
@@ -877,7 +895,7 @@ class AtmosphereFitter:
                         for j in idx:
                             p_pert = params.copy()
                             p_pert[j] += self._FD_STEPS[j]
-                            p_pert = np.clip(p_pert, self._BOUNDS[:, 0], self._BOUNDS[:, 1])
+                            p_pert = np.clip(p_pert, bounds[:, 0], bounds[:, 1])
                             step = p_pert[j] - params[j]
                             f_pert, _ = moog_func(p_pert)
                             n_calls += 1
@@ -959,6 +977,8 @@ class AtmosphereFitter:
                 if result is None:
                     return None, feh
                 self._simplex_diag["resid"] = _residuals(result, feh, self.config.fe_solar)
+                if feh_lo == feh_hi:          # [Fe/H] held: no fixed point to find
+                    return result, feh
                 ab = result.fe_i_abundance - self.config.fe_solar
                 if abs(ab - feh) <= self.config.tolerance.ab:
                     return result, feh
@@ -987,11 +1007,38 @@ class AtmosphereFitter:
             # already driven it to zero, so including it would double-count.
             return 5.0 * ((3.5 * ep) ** 2 + (1.3 * rw) ** 2) + 2.0 * dif ** 2
 
-        x0 = np.array([teff0, logg0, vt0])
-        res = minimize(objective, x0, method="Nelder-Mead",
-                       options={"maxiter": 10000, "xatol": 1.0, "fatol": 1e-6})
+        # `hold` and the Teff/log g/vt boundaries were accepted and never used:
+        # held parameters moved, and the simplex could leave the box. Held
+        # parameters stay at their initial value; a trial point outside the
+        # box is rejected; a held [Fe/H] is not iterated to its fixed point.
+        names = ("temperature", "gravity", "velocity")
+        x_init = np.array([teff0, logg0, vt0], dtype=float)
+        lo = np.array([bounds[n][0] for n in names])
+        hi = np.array([bounds[n][1] for n in names])
+        free = np.array([n not in hold for n in names])
+        if "metallicity" in hold:
+            feh_lo = feh_hi = float(feh0)
 
-        teff, logg, vt = res.x
+        def full(xf: np.ndarray) -> np.ndarray:
+            x = x_init.copy()
+            x[free] = xf
+            return x
+
+        def objective_free(xf: np.ndarray) -> float:
+            x = full(xf)
+            if np.any(x < lo) or np.any(x > hi):
+                return 1e10
+            return objective(x)
+
+        if free.any():
+            res = minimize(objective_free, np.clip(x_init, lo, hi)[free],
+                           method="Nelder-Mead",
+                           options={"maxiter": 10000, "xatol": 1.0, "fatol": 1e-6})
+            x_best, success, nit = full(res.x), bool(res.success), int(res.nit)
+        else:
+            x_best, success, nit = x_init, True, 0
+
+        teff, logg, vt = x_best
         # Final run at the converged point, with [Fe/H] again a fixed point.
         result, feh = solve_feh(teff, logg, vt, feh_state["value"])
 
@@ -1001,10 +1048,10 @@ class AtmosphereFitter:
             n_fe_ii=result.n_fe_ii if result else 0,
             fe_i_abundance=result.fe_i_abundance if result else 0,
             fe_ii_abundance=result.fe_ii_abundance if result else 0,
-            converged=res.success, method="downhill_simplex",
+            converged=success, method="downhill_simplex",
             final_residuals=self._simplex_diag["resid"],
             n_iters=self._simplex_diag["n"],
-            hit_iter_cap=(not res.success and res.nit >= 10000),
+            hit_iter_cap=(not success and nit >= 10000),
             last_moog_status=self._simplex_diag["status"],
         )
 

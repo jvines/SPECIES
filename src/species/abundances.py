@@ -26,6 +26,7 @@ import numpy as np
 from astropy.stats import sigma_clip
 
 from species.atmosphere import AtmosphericParameters
+from species.cache import cached_ew_measurement, star_cache_dir
 from species.config import Settings
 from species.data.solar import ELEMENTS, SOLAR_ABUNDANCE
 from species.ew import (
@@ -76,6 +77,8 @@ def determine_abundances(
     resolution: float = 0.0,
     vsini: float = 0.0,
     vmac: float = 0.0,
+    output_dir: Path | None = None,
+    star_name: str = "",
 ) -> dict[str, ElementAbundance]:
     """Determine chemical abundances from a multi-element line list.
 
@@ -104,6 +107,13 @@ def determine_abundances(
         for the iron lines. Before, the abundance lines always got the fixed
         0.10 A bound, so a rotator kept its Fe lines (when vsini was given) but
         lost nearly every other element.
+    star_name
+        Names the star's directory in a shared ``config.cache_dir``.
+    output_dir
+        Where the MOOG abundance line list is written: the star's own output
+        directory. Defaults to ``config.output_dir``, which every star of a
+        batch shares -- there one star's list overwrote another's, and in a
+        parallel batch a star could be analysed with another star's EWs.
 
     Returns
     -------
@@ -116,8 +126,10 @@ def determine_abundances(
 
     # 1. Measure EWs for the abundance linelist
     logger.info("Measuring EWs for abundance linelist")
-    ew_results = measure_equivalent_widths(
-        wavelength, flux, snr, config.linelist_ab_path,
+    ew_results = cached_ew_measurement(
+        measure_equivalent_widths, wavelength, flux, snr, config.linelist_ab_path,
+        star_cache_dir(config, output_dir, star_name), "ew_ab",
+        enabled=config.use_cache, recompute=config.recompute,
         resolution=resolution, vsini=vsini, vmac=vmac,
     )
     valid_ew = [r for r in ew_results if r.is_valid]
@@ -137,7 +149,7 @@ def determine_abundances(
     # components (synthesis satellites, fine-structure pairs) are folded into
     # the strongest one instead of each being handed the whole feature's EW.
     single, ab_linelist = fold_unresolved_blends(single, ab_linelist, params.teff)
-    moog_ab_path = config.output_dir / "moog_ab_linelist.txt"
+    moog_ab_path = Path(output_dir or config.output_dir) / "moog_ab_linelist.txt"
     create_moog_linelist(single, ab_linelist, moog_ab_path, **_EW_CUTS)
     hfs_groups = _hfs_groups(split, ab_linelist, hfs_table)
 
@@ -193,7 +205,11 @@ def determine_abundances(
     for ion_name, (mean_ab, std_ab, n_lines) in raw_abundances.items():
         # Map ion name to element for solar reference
         element = _ion_to_element(ion_name)
-        solar = SOLAR_ABUNDANCE.get(element, 0.0)
+        solar = SOLAR_ABUNDANCE.get(element)
+        if solar is None:
+            # No solar value: [X/H] is undefined. Never report A(X) as [X/H].
+            logger.warning("No solar abundance for %s: [X/H] reported as NaN", ion_name)
+            solar = float("nan")
 
         abundances[ion_name] = ElementAbundance(
             element=ion_name,
@@ -512,9 +528,10 @@ def _blends_once(
 
 
 def _ion_to_element(ion_name: str) -> str:
-    """Extract element name from ion name: 'NaI' → 'Na', 'TiII' → 'Ti'."""
-    # Find where the Roman numerals start
-    for i, c in enumerate(ion_name):
-        if c == "I" or c == "V":
-            return ion_name[:i]
-    return ion_name
+    """Extract element name from ion name: 'NaI' → 'Na', 'TiII' → 'Ti', 'VI' → 'V'.
+
+    The element symbol is the leading capital plus an optional lower-case
+    letter; whatever follows is the ionisation stage. (Cutting at the first
+    'I' or 'V' turned vanadium, 'VI', into ''.)"""
+    m = re.match(r"[A-Z][a-z]?", ion_name)
+    return m.group(0) if m else ion_name

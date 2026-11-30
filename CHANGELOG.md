@@ -1,5 +1,71 @@
 # Changelog
 
+## 4.5.0 — 2026-11-30
+
+A faster MOOG build, an on-disk rest-frame and EW cache, and reproducible
+Monte Carlo errors. [Li/H] was off the solar scale, and the solvers ignored
+`boundaries` (Broyden) and `hold` (simplex).
+
+Minor rather than patch: new cache options (`--recompute`, `--no-cache`), and
+the seeded error draws change which lines pass the EW-error cut relative to an
+unseeded 4.4.1 run.
+
+### Performance
+
+- **Faster MOOG build.** `species install-moog` now builds moog17scat 61a65ab:
+  `-O2 -ffp-contract=off`, the Barklem tables read from binary copies written
+  by `barkbin`, no `rm`/`clear` shell-outs in silent mode, `$` edit
+  descriptors that current gfortran accepts, and `expint` saving its cache (at
+  -O2 its stack locals were garbage and `synth` died in `smooth`). Summaries,
+  synth output and a full solar `Analyzer.run` are byte-identical to the old
+  build (tests/test_moog_build_identity.py, 90 models; tests/test_run_identity.py),
+  at about 2.7 to 4 times less CPU per `abfind` call.
+- **One triangulation per atmosphere neighbourhood**, 128 cached neighbourhoods:
+  an interpolation cache miss costs 4.6 ms instead of 22 ms.
+- **Rest frame and EW cache.** The CCF rest frame and the measured EWs (Fe and
+  abundance line lists) are stored in `<output_dir>/cache` and reused when the
+  spectrum, line list, resolution, vsini/vmac, mask and measurement code are
+  unchanged. `--recompute` (`Settings.recompute`) forces a recomputation;
+  `--no-cache` (`use_cache=False`) neither reads nor writes. `ew-only` now
+  passes the resolving power and vsini/vmac like `analyze`.
+
+### Fixed
+
+- **[Li/H] is on the solar scale.** The Li I 6707 doublet was added to
+  `lines_ab.dat` without a solar Li value, so the abundance step reported
+  A(Li) - 0 as [Li/H]. Li now has the Asplund et al. (2009) photospheric
+  value (1.05), and an ion with no solar value gets NaN and a warning instead
+  of a silent 0. Ion names map to elements by symbol, so vanadium ('VI') no
+  longer maps to ''.
+
+- **The solvers honour `boundaries` and `hold`.** The Broyden solver (the
+  default) accepted `boundaries` and ignored it, so the analyzer's boundary
+  override did nothing; the simplex ignored both `hold` and the Teff/log g/vt
+  boundaries. Broyden now replaces its box rows by name; the simplex keeps held
+  parameters at their start value (a held [Fe/H] is not iterated) and rejects
+  trial points outside the box.
+
+- **`read_mode="odr"` warns.** It was accepted and silently ran linregress (the
+  ODR slope fit of the original was never ported); `Settings` now warns.
+
+- **Monte Carlo error draws are seeded.** The EW error came from the unseeded
+  global numpy generator and decides the ew_err/ew > 0.5 line cut, so two runs
+  on one spectrum could fit different line sets (solar HARPS: Fe I 5811.91 in
+  one run, out of the next). Each line now draws from a generator seeded by
+  its wavelength, independent of global state, line order and worker; the same
+  holds for the vsini MC error and the per-parameter solver's failure
+  perturbation.
+
+- **The abundance line list is written per star.** `determine_abundances` wrote
+  `moog_ab_linelist.txt` to the shared `config.output_dir`, so in a batch each
+  star overwrote the last one's list, and in a parallel batch a star could be
+  analysed with another star's EWs. `Analyzer.run` now passes its own output
+  directory.
+
+- **Temporary MOOG files are removed.** The final atmosphere model
+  (`species_model_*.atm`) and the `BroadeningFitter` synthesis line list were
+  left in the temp directory after every analysis.
+
 ## 4.4.1 — 2026-11-27
 
 ### Fixed

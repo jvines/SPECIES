@@ -46,6 +46,12 @@ class MOOGRunner:
         "Barklem.dat",
         "BarklemUV.dat",
     )
+    # Optional binary copies written by ``barkbin`` at install time; MOOG reads
+    # them in place of the formatted tables when present (identical numbers).
+    _OPTIONAL_SUPPORT_FILES = (
+        "Barklem.dat.bin",
+        "BarklemUV.dat.bin",
+    )
 
     def __init__(
         self,
@@ -275,6 +281,11 @@ class MOOGRunner:
                         dst.symlink_to(src)
                 else:
                     missing.append(fname)
+            for fname in self._OPTIONAL_SUPPORT_FILES:
+                src = self.moog_data_dir / fname
+                dst = run_dir / fname
+                if src.exists() and not dst.exists():
+                    dst.symlink_to(src)
 
         if missing and not MOOGRunner._warned_missing_support:
             MOOGRunner._warned_missing_support = True

@@ -15,6 +15,14 @@ import sys
 import time
 from pathlib import Path
 
+# moog17scat commit that ``species install-moog`` builds. It compiles with
+# ``-O2 -ffp-contract=off`` and writes binary copies of the Barklem tables
+# (``barkbin``); output is byte-identical to the older -O0 build (53d3f64),
+# at 2.9-4x less CPU per call. It also SAVEs the locals of ``expint``, which
+# cached its last result in stack slots that -O2 does not preserve (synth
+# depths came out as overflow stars and ``smooth`` died reading them).
+MOOG_PINNED_COMMIT = "61a65ab374a2dcd63f02d5511814c398d3b0e5e0"
+
 
 def main(argv: list[str] | None = None) -> int:
     """SPECIES CLI entry point."""
@@ -37,6 +45,8 @@ def main(argv: list[str] | None = None) -> int:
     p_analyze.add_argument("--no-abundances", action="store_true", help="Skip chemical abundances")
     p_analyze.add_argument("--no-errors", action="store_true", help="Skip error propagation")
     p_analyze.add_argument("--no-restframe", action="store_true", help="Skip rest-frame correction")
+    p_analyze.add_argument("--recompute", action="store_true", help="Redo the rest frame and the EWs even if cached for these inputs")
+    p_analyze.add_argument("--no-cache", action="store_true", help="Neither read nor write the rest-frame/EW cache")
     p_analyze.add_argument("--method", choices=["broyden", "per_parameter", "downhill_simplex"], default=None)
     p_analyze.add_argument("--format", choices=["ascii", "fits", "both"], default="both", help="Output format")
     p_analyze.add_argument("-v", "--verbose", action="store_true")
@@ -46,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     p_ew.add_argument("spectrum", type=Path, help="Path to spectrum (FITS, or MAROON-X .hd5)")
     p_ew.add_argument("--instrument", "-i", default=None)
     p_ew.add_argument("--output", "-o", type=Path, default=Path("./output"))
+    p_ew.add_argument("--recompute", action="store_true", help="Redo the rest frame and the EWs even if cached")
+    p_ew.add_argument("--no-cache", action="store_true", help="Neither read nor write the cache")
     p_ew.add_argument("-v", "--verbose", action="store_true")
 
     # --- install-moog ---
@@ -55,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Install directory (default: ~/.species/moog)",
     )
     p_moog.add_argument(
-        "--commit", default="53d3f645f18c1acfb568c5ed7ea0c4e4551ef5e5",
+        "--commit", default=MOOG_PINNED_COMMIT,
         help="moog17scat git commit to checkout",
     )
     p_moog.add_argument("-v", "--verbose", action="store_true")
@@ -101,6 +113,8 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
     config = Settings()
     if args.method:
         config.minimization = args.method
+    config.recompute = args.recompute
+    config.use_cache = not args.no_cache
 
     configure_kwargs = dict(
         is_giant=args.giant,
@@ -200,6 +214,8 @@ def _cmd_ew_only(args: argparse.Namespace) -> int:
     from species.config import Settings
 
     config = Settings()
+    config.recompute = args.recompute
+    config.use_cache = not args.no_cache
     spec = Spectrum.from_fits(args.spectrum, instrument=args.instrument)
     analyzer = Analyzer(spec, output_dir=args.output, config=config)
 
@@ -308,6 +324,14 @@ def _cmd_install_moog(args: argparse.Namespace) -> int:
         print("Check the compiler output with: species install-moog -v")
         return 1
 
+    # The Makefile of the pinned commit compiles with -O2 -ffp-contract=off and
+    # runs ``barkbin``, which writes Barklem*.dat.bin. Without them MOOG still
+    # gives the same numbers, only ~3x slower, so say so rather than fail.
+    missing_bin = [n for n in _MOOG_BARKLEM_BIN if not (prefix / n).exists()]
+    if missing_bin:
+        print(f"Warning: {', '.join(missing_bin)} not produced; MOOG will read "
+              "the formatted Barklem tables on every start (same results, slower).")
+
     # Verify it computes, not merely that it starts.
     #
     # This used to run the binary with empty input and check that the string
@@ -330,6 +354,8 @@ def _cmd_install_moog(args: argparse.Namespace) -> int:
     _print_config_hint(prefix)
     return 0
 
+
+_MOOG_BARKLEM_BIN = ("Barklem.dat.bin", "BarklemUV.dat.bin")
 
 # MOOG declares ``character*60 moogpath`` and appends a trailing slash.
 _MOOGPATH_MAX = 58

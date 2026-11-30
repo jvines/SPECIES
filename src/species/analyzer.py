@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from species.atmosphere import AtmosphereFitter, AtmosphericParameters
+from species.cache import cached_ew_measurement, cached_rest_frame, star_cache_dir
 from species.config import Settings
 from species.errors import ParameterErrors, compute_errors
 from species.ew import EWResult, LineList, create_moog_linelist, measure_equivalent_widths
@@ -133,6 +134,17 @@ class Analyzer:
             self._grid = AtmosphereGrid.get(self.config.atlas9_dir)
         return self._grid
 
+    @property
+    def cache_dir(self) -> Path:
+        """Where this star's rest frame and EWs are cached."""
+        return star_cache_dir(self.config, self.output_dir, self.spectrum.star_name)
+
+    def _rest_frame(self, spec: Spectrum) -> Spectrum:
+        return cached_rest_frame(
+            spec, self.config.mask_path, self.cache_dir,
+            enabled=self.config.use_cache, recompute=self.config.recompute,
+        )
+
     # ------------------------------------------------------------------
     # Main pipeline
     # ------------------------------------------------------------------
@@ -151,19 +163,22 @@ class Analyzer:
         # 1. Rest-frame correction
         if self.config.compute_rest_frame and spec.rv is None:
             logger.info("Applying rest-frame correction via CCF")
-            spec = spec.to_rest_frame(self.config.mask_path)
+            spec = self._rest_frame(spec)
 
         # Ensure 1D for EW measurement
         spec_1d = spec.combine_orders() if spec.wavelength.ndim > 1 else spec
 
         # 2. Measure equivalent widths
         logger.info("Measuring equivalent widths")
-        ew_results = measure_equivalent_widths(
+        ew_results = cached_ew_measurement(
+            measure_equivalent_widths,
             spec_1d.wavelength,
             spec_1d.flux,
             spec_1d.snr,
             self.config.linelist_path,
-            output_dir=self.output_dir,
+            self.cache_dir, "ew_fe",
+            enabled=self.config.use_cache,
+            recompute=self.config.recompute,
             resolution=self.spectrum.resolving_power,
             vsini=self._overrides.get("vsini", 0.0),
             vmac=self._overrides.get("vmac", 0.0),
@@ -218,11 +233,17 @@ class Analyzer:
         abfind = None
         errors: ParameterErrors | None = None
         if params.converged:
-            abfind = self.moog.run_abfind(
-                self._make_model(params),
-                moog_linelist_path,
-                read_mode=self.config.read_mode,
-            )
+            # The model is a temporary file; it used to be left in the temp
+            # directory after every analysis.
+            final_model = self._make_model(params)
+            try:
+                abfind = self.moog.run_abfind(
+                    final_model,
+                    moog_linelist_path,
+                    read_mode=self.config.read_mode,
+                )
+            finally:
+                final_model.unlink(missing_ok=True)
             if self.config.compute_errors:
                 logger.info("Computing parameter uncertainties")
                 stellar_class = "giant" if self.config.is_giant else "dwarf"
@@ -241,6 +262,8 @@ class Analyzer:
                 resolution=self.spectrum.resolving_power,
                 vsini=self._overrides.get("vsini", 0.0),
                 vmac=self._overrides.get("vmac", 0.0),
+                output_dir=self.output_dir,
+                star_name=self.spectrum.star_name,
             )
             abundances = {
                 name: ElementAbundanceResult(
@@ -326,11 +349,16 @@ class Analyzer:
         """Only compute equivalent widths (skip parameter fitting)."""
         spec = self.spectrum
         if self.config.compute_rest_frame and spec.rv is None:
-            spec = spec.to_rest_frame(self.config.mask_path)
+            spec = self._rest_frame(spec)
         spec_1d = spec.combine_orders() if spec.wavelength.ndim > 1 else spec
-        return measure_equivalent_widths(
+        return cached_ew_measurement(
+            measure_equivalent_widths,
             spec_1d.wavelength, spec_1d.flux, spec_1d.snr,
-            self.config.linelist_path,
+            self.config.linelist_path, self.cache_dir, "ew_fe",
+            enabled=self.config.use_cache, recompute=self.config.recompute,
+            resolution=self.spectrum.resolving_power,
+            vsini=self._overrides.get("vsini", 0.0),
+            vmac=self._overrides.get("vmac", 0.0),
         )
 
     def run_params_only(self) -> AtmosphericParameters:
