@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 4.5.0 — 2026-11-30
+
+A faster MOOG build, an on-disk rest-frame and EW cache, and reproducible
+Monte Carlo errors. [Li/H] was off the solar scale, and the solvers ignored
+`boundaries` (Broyden) and `hold` (simplex).
+
+Minor rather than patch: new cache options (`--recompute`, `--no-cache`), and
+the seeded error draws change which lines pass the EW-error cut relative to an
+unseeded 4.4.1 run.
 
 ### Performance
 
@@ -39,6 +47,24 @@
 
 - **`read_mode="odr"` warns.** It was accepted and silently ran linregress (the
   ODR slope fit of the original was never ported); `Settings` now warns.
+
+- **Monte Carlo error draws are seeded.** The EW error came from the unseeded
+  global numpy generator and decides the ew_err/ew > 0.5 line cut, so two runs
+  on one spectrum could fit different line sets (solar HARPS: Fe I 5811.91 in
+  one run, out of the next). Each line now draws from a generator seeded by
+  its wavelength, independent of global state, line order and worker; the same
+  holds for the vsini MC error and the per-parameter solver's failure
+  perturbation.
+
+- **The abundance line list is written per star.** `determine_abundances` wrote
+  `moog_ab_linelist.txt` to the shared `config.output_dir`, so in a batch each
+  star overwrote the last one's list, and in a parallel batch a star could be
+  analysed with another star's EWs. `Analyzer.run` now passes its own output
+  directory.
+
+- **Temporary MOOG files are removed.** The final atmosphere model
+  (`species_model_*.atm`) and the `BroadeningFitter` synthesis line list were
+  left in the temp directory after every analysis.
 
 ## 4.4.1 — 2026-11-27
 
