@@ -6,11 +6,15 @@
 
 - **Coarse-then-fine CCF.** `cross_correlate` (`species.ccf`) now searches
   `[-rv_range, rv_range]` on a 1 km/s coarse grid and refines at `rv_step`
-  (0.05 km/s) within `±15` km/s of the coarse peak. Falls back to the full fine
-  grid if the coarse CCF has a second peak within 10% of the strongest or if the
-  fine peak lies on the window boundary; pass `full_grid=True` to
-  `cross_correlate` or `Spectrum.to_rest_frame` for the legacy single-pass grid
-  (`tests/test_ccf_coarse_fine.py`).
+  (0.05 km/s) within `±15` km/s of the coarse peak, padded by one coarse step.
+  Both paths use identical fine-grid samples and fit the Gaussian within
+  `±15` km/s of the fine-grid minimum, rather than over different search ranges.
+  Falls back to the full fine grid for competing coarse peaks (within 10% in
+  strength), a peak on the fine-window boundary, incomplete fit-window coverage,
+  or grid-rounding differences. Pass `full_grid=True` to `cross_correlate` or
+  `Spectrum.to_rest_frame` to evaluate the entire fine grid with the same local
+  Gaussian fit. Tests require RV agreement within 1e-6 km/s and identical CCF
+  samples and Gaussian parameters without fallback (`tests/test_ccf_coarse_fine.py`).
 
 ## 4.5.0 — 2026-11-30
 

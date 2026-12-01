@@ -74,16 +74,105 @@ def test_coarse_fine_matches_full_grid_synthetic(monkeypatch, true_rv):
     fast = cross_correlate(wave, flux_norm, MASK_PATH)
     assert len(calls) == 2
     assert calls[0] == (-200.0, 200.0, 1.0)
-    assert calls[1][2] == 0.05
-    assert calls[1][1] - calls[1][0] <= 30.0 + 1e-9
+    assert calls[1][2] == pytest.approx(0.05, abs=1e-12)
+    # Include one coarse step of padding for the shared Gaussian fit window.
+    assert calls[1][1] - calls[1][0] <= 32.05 + 1e-9
 
     calls.clear()
     full = cross_correlate(wave, flux_norm, MASK_PATH, full_grid=True)
     assert calls == [(-200.0, 200.0, 0.05)]
 
-    assert abs(fast.rv - full.rv) < 0.05
-    assert abs(fast.rv - true_rv) < 0.05
+    assert abs(fast.rv - full.rv) < 1e-6
+    # The sampled binary mask introduces a shared bias; truth is a sanity check.
+    assert abs(full.rv - true_rv) < 0.1
     assert len(fast.ccf_velocities) < len(full.ccf_velocities)
+    start = np.searchsorted(full.ccf_velocities, fast.ccf_velocities[0])
+    stop = start + len(fast.ccf_velocities)
+    np.testing.assert_array_equal(fast.ccf_velocities, full.ccf_velocities[start:stop])
+    np.testing.assert_array_equal(fast.ccf_values, full.ccf_values[start:stop])
+    np.testing.assert_array_equal(fast.gaussian_params, full.gaussian_params)
+
+
+@pytest.mark.parametrize(
+    "rv_range, rv_step, coarse_step, fine_window, peak",
+    [
+        (200.0, 0.05, 1.0, 15.0, 113.67),
+        (200.03, 0.07, 0.8, 10.03, -47.32),
+        (200.0, 0.05, 1.0, 15.0, 194.37),
+        (200.0, 0.05, 1.0, 15.0, -194.37),
+    ],
+)
+def test_shared_fit_window_on_aligned_grid(
+    monkeypatch, rv_range, rv_step, coarse_step, fine_window, peak
+):
+    wave = np.arange(5000.0, 6250.0, 0.5)
+    calls = []
+
+    def fake_crosscorr(w, f, tw, tf, rvmin, rvmax, drv, **kwargs):
+        calls.append((rvmin, rvmax, drv))
+        grid = np.arange(rvmin, rvmax, drv)
+        # An asymmetric background makes fitting different domains change the RV.
+        cc = -np.exp(-0.5 * ((grid - peak) / 3.0) ** 2) + 1e-4 * grid
+        return grid, cc
+
+    monkeypatch.setattr(pyasl, "crosscorrRV", fake_crosscorr)
+    settings = dict(
+        rv_range=rv_range, rv_step=rv_step,
+        coarse_step=coarse_step, fine_window=fine_window,
+    )
+    fast = cross_correlate(wave, np.zeros_like(wave), MASK_PATH, **settings)
+    assert len(calls) == 2  # The comparison must exercise refinement, not fallback.
+    full = cross_correlate(wave, np.zeros_like(wave), MASK_PATH, full_grid=True, **settings)
+    assert len(calls) == 3
+    assert abs(fast.rv - full.rv) < 1e-6
+    assert len(fast.ccf_velocities) < len(full.ccf_velocities)
+    start = np.searchsorted(full.ccf_velocities, fast.ccf_velocities[0])
+    stop = start + len(fast.ccf_velocities)
+    np.testing.assert_array_equal(fast.ccf_velocities, full.ccf_velocities[start:stop])
+    np.testing.assert_array_equal(fast.ccf_values, full.ccf_values[start:stop])
+    np.testing.assert_array_equal(fast.gaussian_params, full.gaussian_params)
+
+
+def test_refinement_grid_rounding_triggers_fallback(monkeypatch):
+    wave = np.arange(5000.0, 6250.0, 0.5)
+    calls = []
+
+    def fake_crosscorr(w, f, tw, tf, rvmin, rvmax, drv, **kwargs):
+        calls.append((rvmin, rvmax, drv))
+        grid = np.arange(rvmin, rvmax, drv)
+        if rvmin > -200.0 or rvmax < 200.0:
+            # A local grid with different rounding must not be fitted as equivalent.
+            grid = np.nextafter(grid, np.inf)
+        return grid, -np.exp(-0.5 * ((grid - 20.0) / 2.5) ** 2)
+
+    monkeypatch.setattr(pyasl, "crosscorrRV", fake_crosscorr)
+    fast = cross_correlate(wave, np.zeros_like(wave), MASK_PATH)
+    assert len(calls) == 3
+    assert calls[-1] == (-200.0, 200.0, 0.05)
+    full = cross_correlate(wave, np.zeros_like(wave), MASK_PATH, full_grid=True)
+    np.testing.assert_array_equal(fast.ccf_velocities, full.ccf_velocities)
+    np.testing.assert_array_equal(fast.ccf_values, full.ccf_values)
+    np.testing.assert_array_equal(fast.gaussian_params, full.gaussian_params)
+
+
+@pytest.mark.parametrize("full_grid", [False, True])
+@pytest.mark.parametrize("boundary", ["left", "right"])
+def test_narrow_fit_at_search_boundary_returns_sampled_minimum(
+    monkeypatch, full_grid, boundary
+):
+    wave = np.arange(5000.0, 6250.0, 0.5)
+
+    def fake_crosscorr(w, f, tw, tf, rvmin, rvmax, drv, **kwargs):
+        grid = np.arange(rvmin, rvmax, drv)
+        return grid, grid if boundary == "left" else -grid
+
+    monkeypatch.setattr(pyasl, "crosscorrRV", fake_crosscorr)
+    result = cross_correlate(
+        wave, np.zeros_like(wave), MASK_PATH, fine_window=0.1, full_grid=full_grid
+    )
+    index = 0 if boundary == "left" else -1
+    assert result.rv == result.ccf_velocities[index]
+    assert result.gaussian_params[1] == result.rv
 
 
 def test_to_rest_frame_matches_full_grid_synthetic():
@@ -95,7 +184,7 @@ def test_to_rest_frame_matches_full_grid_synthetic():
     full = spec.to_rest_frame(MASK_PATH, full_grid=True)
 
     assert fast.rv is not None and full.rv is not None
-    assert abs(fast.rv - full.rv) < 0.05
+    assert abs(fast.rv - full.rv) < 1e-6
 
 
 def test_repo_test_spectrum_matches_full_grid():
@@ -108,7 +197,7 @@ def test_repo_test_spectrum_matches_full_grid():
     full = spec.to_rest_frame(MASK_PATH, full_grid=True)
 
     assert fast.rv is not None and full.rv is not None
-    assert abs(fast.rv - full.rv) < 0.05
+    assert abs(fast.rv - full.rv) < 1e-6
 
 
 def test_double_peaked_ccf_triggers_fallback(monkeypatch):
@@ -134,7 +223,8 @@ def test_double_peaked_ccf_triggers_fallback(monkeypatch):
     assert res.rv == pytest.approx(full.rv, abs=1e-12)
 
 
-def test_fine_edge_peak_triggers_fallback(monkeypatch):
+@pytest.mark.parametrize("local_peak", ["edge", "incomplete_fit"])
+def test_fine_edge_peak_triggers_fallback(monkeypatch, local_peak):
     wave = np.arange(5000.0, 6250.0, 0.5)
     flux = np.zeros_like(wave)
 
@@ -148,8 +238,11 @@ def test_fine_edge_peak_triggers_fallback(monkeypatch):
             cc = -np.exp(-0.5 * (grid / 2.0) ** 2)
             return grid, cc
         if rvmin > -200.0 or rvmax < 200.0:
-            # Fine window minimum lies on the left edge (index 0).
-            cc = np.linspace(-1.0, 0.0, grid.size)
+            if local_peak == "edge":
+                cc = np.linspace(-1.0, 0.0, grid.size)
+            else:
+                # Interior minimum, but too close to the edge to fit the full window.
+                cc = -np.exp(-0.5 * ((grid + 5.0) / 2.5) ** 2)
             return grid, cc
         # Full fine-grid fallback has true peak at +50 km/s.
         cc = -np.exp(-0.5 * ((grid - 50.0) / 2.5) ** 2)
@@ -160,6 +253,6 @@ def test_fine_edge_peak_triggers_fallback(monkeypatch):
     res = cross_correlate(wave, flux, MASK_PATH)
     assert len(calls) == 3
     assert calls[0] == (-200.0, 200.0, 1.0)
-    assert calls[1][2] == 0.05
+    assert calls[1][2] == pytest.approx(0.05, abs=1e-12)
     assert calls[2] == (-200.0, 200.0, 0.05)
     assert res.rv == pytest.approx(50.0, abs=0.05)
