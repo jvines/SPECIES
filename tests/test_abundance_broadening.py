@@ -19,12 +19,12 @@ def test_determine_abundances_forwards_broadening(monkeypatch):
     monkeypatch.setattr(ab, "measure_equivalent_widths", fake_measure)
     params = SimpleNamespace(converged=True)
     cfg = SimpleNamespace(linelist_ab_path="x", use_cache=False, recompute=False,
-                          cache_dir=None, output_dir=".")
+                          cache_dir=None, output_dir=".", ew_workers=1)
     out = ab.determine_abundances(params, np.ones(3), np.ones(3), 100.0, cfg,
                                   None, None, resolution=115000.0, vsini=10.6,
                                   vmac=3.0)
     assert out == {}
-    assert seen == {"resolution": 115000.0, "vsini": 10.6, "vmac": 3.0}
+    assert seen == {"resolution": 115000.0, "vsini": 10.6, "vmac": 3.0, "n_workers": 1}
 
 
 def test_width_bound_admits_a_10_kms_rotator_only_with_vsini():

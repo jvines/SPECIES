@@ -14,6 +14,8 @@ format (ported from CalcParams.py ``create_linelist()``).
 from __future__ import annotations
 
 import logging
+import os
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +23,7 @@ import numpy as np
 from astropy.io import ascii as asc
 from scipy import interpolate
 from scipy.signal import convolve as scipy_convolve
+
 try:
     from odrpack import odr_fit as _odr_fit
     _USE_ODRPACK = True
@@ -390,6 +393,8 @@ def measure_equivalent_widths(
     resolution: float = 0.0,
     vsini: float = 0.0,
     vmac: float = 0.0,
+    *,
+    n_workers: int | None = None,
 ) -> list[EWResult]:
     """Measure equivalent widths for all lines in a line list.
 
@@ -415,16 +420,25 @@ def measure_equivalent_widths(
         rotator: a broadened line has the same equivalent width spread over more
         pixels, and without them it is rejected for being wide rather than for
         being badly measured.
+    n_workers
+        Processes used to measure independent lines. Defaults to the CPU count
+        capped at eight. Set to one for sequential measurement. Results retain
+        line-list order and the same per-line Monte Carlo seeds.
 
     Returns
     -------
     list[EWResult]
         One result per line in the line list.
     """
+    if n_workers is None:
+        n_workers = min(os.cpu_count() or 1, 8)
+    if not isinstance(n_workers, int) or isinstance(n_workers, bool) or n_workers < 1:
+        raise ValueError("n_workers must be a positive integer or None")
+
     lines_table = asc.read(linelist_path, comment="-")
     line_wavelengths = lines_table["WL"]
 
-    results = []
+    tasks = []
     is_echelle = wavelength.ndim > 1
 
     for wl in line_wavelengths:
@@ -432,17 +446,23 @@ def measure_equivalent_widths(
             wavelength, flux, snr, float(wl), _LINE_WINDOW, is_echelle
         )
 
-        if wave_window is None or len(wave_window) == 0:
-            results.append(EWResult(wavelength=float(wl), ew=0, ew_median=0, ew_err_plus=0, ew_err_minus=0))
-            continue
+        tasks.append((float(wl), wave_window, flux_window, snr_local,
+                      resolution, vsini, vmac))
 
-        result = _measure_single_line(
-            float(wl), wave_window, flux_window, snr_local,
-            resolution=resolution, vsini=vsini, vmac=vmac,
-        )
-        results.append(result)
+    if n_workers == 1 or len(tasks) < 2:
+        return [_measure_line_task(task) for task in tasks]
+    # Send only each line's window, not a full spectrum per submitted line.
+    # map preserves input order even when fits finish in a different order.
+    with ProcessPoolExecutor(max_workers=min(n_workers, len(tasks))) as pool:
+        return list(pool.map(_measure_line_task, tasks))
 
-    return results
+
+def _measure_line_task(task: tuple) -> EWResult:
+    """Picklable line worker shared by the sequential and process-pool paths."""
+    wl, wave, flux, snr, resolution, vsini, vmac = task
+    if wave is None or len(wave) == 0:
+        return EWResult(wavelength=wl, ew=0, ew_median=0, ew_err_plus=0, ew_err_minus=0)
+    return _measure_single_line(wl, wave, flux, snr, resolution, vsini, vmac)
 
 
 def select_moog_lines(

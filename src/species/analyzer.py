@@ -182,6 +182,7 @@ class Analyzer:
             resolution=self.spectrum.resolving_power,
             vsini=self._overrides.get("vsini", 0.0),
             vmac=self._overrides.get("vmac", 0.0),
+            n_workers=self.config.ew_workers,
         )
 
         valid_ew = [r for r in ew_results if r.is_valid]
@@ -359,6 +360,7 @@ class Analyzer:
             resolution=self.spectrum.resolving_power,
             vsini=self._overrides.get("vsini", 0.0),
             vmac=self._overrides.get("vmac", 0.0),
+            n_workers=self.config.ew_workers,
         )
 
     def run_params_only(self) -> AtmosphericParameters:

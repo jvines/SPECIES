@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Performance
+
+- Measure independent EW lines in an ordered process pool. The keyword-only
+  `n_workers` defaults to the CPU count capped at eight; one keeps measurement
+  sequential. `Settings.ew_workers` controls both Fe and abundance line passes.
+  Seeded Monte Carlo draws and line-list order are identical across worker counts.
+
 ## 4.5.0 — 2026-11-30
 
 A faster MOOG build, an on-disk rest-frame and EW cache, and reproducible
