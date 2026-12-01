@@ -46,7 +46,12 @@ def main(argv: list[str] | None = None) -> int:
     p_analyze.add_argument("--no-errors", action="store_true", help="Skip error propagation")
     p_analyze.add_argument("--no-restframe", action="store_true", help="Skip rest-frame correction")
     p_analyze.add_argument("--recompute", action="store_true", help="Redo the rest frame and the EWs even if cached for these inputs")
-    p_analyze.add_argument("--no-cache", action="store_true", help="Neither read nor write the rest-frame/EW cache")
+    cache_analyze = p_analyze.add_mutually_exclusive_group()
+    cache_analyze.add_argument("--cache", dest="use_cache", action="store_true",
+                              help="Enable the on-disk rest-frame/EW cache (off by default)")
+    cache_analyze.add_argument("--no-cache", dest="use_cache", action="store_false",
+                              help="Neither read nor write the rest-frame/EW cache")
+    p_analyze.set_defaults(use_cache=None)
     p_analyze.add_argument("--method", choices=["broyden", "per_parameter", "downhill_simplex"], default=None)
     p_analyze.add_argument("--format", choices=["ascii", "fits", "both"], default="both", help="Output format")
     p_analyze.add_argument("-v", "--verbose", action="store_true")
@@ -57,7 +62,12 @@ def main(argv: list[str] | None = None) -> int:
     p_ew.add_argument("--instrument", "-i", default=None)
     p_ew.add_argument("--output", "-o", type=Path, default=Path("./output"))
     p_ew.add_argument("--recompute", action="store_true", help="Redo the rest frame and the EWs even if cached")
-    p_ew.add_argument("--no-cache", action="store_true", help="Neither read nor write the cache")
+    cache_ew = p_ew.add_mutually_exclusive_group()
+    cache_ew.add_argument("--cache", dest="use_cache", action="store_true",
+                         help="Enable the on-disk cache (off by default)")
+    cache_ew.add_argument("--no-cache", dest="use_cache", action="store_false",
+                         help="Neither read nor write the cache")
+    p_ew.set_defaults(use_cache=None)
     p_ew.add_argument("-v", "--verbose", action="store_true")
 
     # --- install-moog ---
@@ -114,7 +124,8 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
     if args.method:
         config.minimization = args.method
     config.recompute = args.recompute
-    config.use_cache = not args.no_cache
+    if args.use_cache is not None:
+        config.use_cache = args.use_cache
 
     configure_kwargs = dict(
         is_giant=args.giant,
@@ -215,7 +226,8 @@ def _cmd_ew_only(args: argparse.Namespace) -> int:
 
     config = Settings()
     config.recompute = args.recompute
-    config.use_cache = not args.no_cache
+    if args.use_cache is not None:
+        config.use_cache = args.use_cache
     spec = Spectrum.from_fits(args.spectrum, instrument=args.instrument)
     analyzer = Analyzer(spec, output_dir=args.output, config=config)
 

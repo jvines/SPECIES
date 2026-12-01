@@ -157,13 +157,13 @@ def test_ew_recompute_disabled_and_corrupt(tmp_path, lines):
 def test_analyzer_reruns_hit_cache_and_flag_forces(tmp_path, monkeypatch, counting_rest_frame):
     m = _Counter()
     monkeypatch.setattr(an, "measure_equivalent_widths", m)
-    cfg = Settings(output_dir=tmp_path / "out")
+    cfg = Settings(output_dir=tmp_path / "out", use_cache=True)
     a = Analyzer(_spec(), output_dir=tmp_path / "out", config=cfg)
     a.run_ew_only()
     assert (len(counting_rest_frame), m.n) == (1, 1)
-    Analyzer(_spec(), output_dir=tmp_path / "out", config=Settings()).run_ew_only()
+    Analyzer(_spec(), output_dir=tmp_path / "out", config=Settings(use_cache=True)).run_ew_only()
     assert (len(counting_rest_frame), m.n) == (1, 1)             # fully reused
-    forced = Settings(recompute=True)
+    forced = Settings(recompute=True, use_cache=True)
     Analyzer(_spec(), output_dir=tmp_path / "out", config=forced).run_ew_only()
     assert (len(counting_rest_frame), m.n) == (2, 2)
     nocache = Settings(use_cache=False)

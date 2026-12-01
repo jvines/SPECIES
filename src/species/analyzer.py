@@ -19,12 +19,14 @@ Usage::
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
 from species.atmosphere import AtmosphereFitter, AtmosphericParameters
 from species.cache import cached_ew_measurement, cached_rest_frame, star_cache_dir
+from species.ccf import apply_doppler_correction, compute_snr
 from species.config import Settings
 from species.errors import ParameterErrors, compute_errors
 from species.ew import EWResult, LineList, create_moog_linelist, measure_equivalent_widths
@@ -149,8 +151,22 @@ class Analyzer:
     # Main pipeline
     # ------------------------------------------------------------------
 
-    def run(self) -> AnalysisResult:
+    def run(
+        self, *, ew_results: list[EWResult] | None = None, rv: float | None = None,
+    ) -> AnalysisResult:
         """Run the full analysis pipeline.
+
+        Parameters
+        ----------
+        ew_results
+            Precomputed Fe-line EWs for the configured line list, measured in
+            the rest frame. When supplied (including an empty list), skip the
+            Fe EW measurement. Abundance lines are measured separately.
+        rv
+            Precomputed radial velocity in km/s. Skip the CCF and Doppler-shift
+            an uncorrected input spectrum using this velocity. An input with
+            ``spectrum.rv`` already set is already in the rest frame and must
+            have the same velocity. The input spectrum is never mutated.
 
         Returns
         -------
@@ -161,7 +177,22 @@ class Analyzer:
         spec = self.spectrum
 
         # 1. Rest-frame correction
-        if self.config.compute_rest_frame and spec.rv is None:
+        if rv is not None:
+            rv = float(rv)
+            if not np.isfinite(rv):
+                raise ValueError("rv must be finite")
+            if spec.rv is not None and spec.rv != rv:
+                raise ValueError("rv differs from the already corrected spectrum.rv")
+            if spec.rv is None:
+                snr = spec.snr
+                if isinstance(snr, (int, float)) and snr == 0.0:
+                    wave_1d, flux_1d = spec._get_1d()
+                    snr = compute_snr(apply_doppler_correction(wave_1d, rv), flux_1d)
+                    if np.isnan(snr):
+                        snr = 0.0
+                spec = replace(spec, wavelength=apply_doppler_correction(spec.wavelength, rv),
+                               snr=snr, rv=rv, ccf_result=None)
+        elif self.config.compute_rest_frame and spec.rv is None:
             logger.info("Applying rest-frame correction via CCF")
             spec = self._rest_frame(spec)
 
@@ -169,20 +200,22 @@ class Analyzer:
         spec_1d = spec.combine_orders() if spec.wavelength.ndim > 1 else spec
 
         # 2. Measure equivalent widths
-        logger.info("Measuring equivalent widths")
-        ew_results = cached_ew_measurement(
-            measure_equivalent_widths,
-            spec_1d.wavelength,
-            spec_1d.flux,
-            spec_1d.snr,
-            self.config.linelist_path,
-            self.cache_dir, "ew_fe",
-            enabled=self.config.use_cache,
-            recompute=self.config.recompute,
-            resolution=self.spectrum.resolving_power,
-            vsini=self._overrides.get("vsini", 0.0),
-            vmac=self._overrides.get("vmac", 0.0),
-        )
+        if ew_results is None:
+            logger.info("Measuring equivalent widths")
+            ew_results = cached_ew_measurement(
+                measure_equivalent_widths,
+                spec_1d.wavelength,
+                spec_1d.flux,
+                spec_1d.snr,
+                self.config.linelist_path,
+                self.cache_dir, "ew_fe",
+                enabled=self.config.use_cache,
+                recompute=self.config.recompute,
+                resolution=self.spectrum.resolving_power,
+                vsini=self._overrides.get("vsini", 0.0),
+                vmac=self._overrides.get("vmac", 0.0),
+                n_workers=self.config.ew_workers,
+            )
 
         valid_ew = [r for r in ew_results if r.is_valid]
         logger.info("Measured %d valid EWs out of %d lines", len(valid_ew), len(ew_results))
@@ -192,6 +225,7 @@ class Analyzer:
             return AnalysisResult(
                 star_name=spec.star_name,
                 params=AtmosphericParameters(),
+                ew_results=ew_results,
                 metadata=AnalysisMetadata(
                     instrument=spec.instrument,
                     rv=spec.rv or 0.0,
@@ -359,6 +393,7 @@ class Analyzer:
             resolution=self.spectrum.resolving_power,
             vsini=self._overrides.get("vsini", 0.0),
             vmac=self._overrides.get("vmac", 0.0),
+            n_workers=self.config.ew_workers,
         )
 
     def run_params_only(self) -> AtmosphericParameters:
