@@ -244,7 +244,7 @@ class Spectrum:
     # Operations (return new Spectrum)
     # ------------------------------------------------------------------
 
-    def to_rest_frame(self, mask_path: Path) -> Spectrum:
+    def to_rest_frame(self, mask_path: Path, *, full_grid: bool = False) -> Spectrum:
         """Apply CCF rest-frame correction.
 
         Cross-correlates the spectrum (in the 5000-6250 A range) with the
@@ -255,6 +255,9 @@ class Spectrum:
         ----------
         mask_path
             Path to binary mask file (e.g. G2.mas).
+        full_grid
+            If True, evaluate the CCF on the full fine velocity grid instead
+            of using the two-stage coarse-then-fine search.
 
         Returns
         -------
@@ -279,7 +282,7 @@ class Spectrum:
 
         # Normalize and cross-correlate
         flux_norm = normalize_for_ccf(wave_range, flux_range)
-        ccf_result = cross_correlate(wave_range, flux_norm, mask_path)
+        ccf_result = cross_correlate(wave_range, flux_norm, mask_path, full_grid=full_grid)
 
         logger.info("RV = %.3f km/s", ccf_result.rv)
 
