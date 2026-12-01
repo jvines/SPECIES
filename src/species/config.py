@@ -117,7 +117,7 @@ class Settings(BaseSettings):
 
     # -- Cache ---------------------------------------------------------------
     use_cache: bool = Field(
-        default=True,
+        default=False,
         description="Reuse the CCF rest frame and the measured equivalent widths of "
         "an earlier run when spectrum, line list and settings are unchanged.",
     )

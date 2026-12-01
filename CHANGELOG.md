@@ -9,6 +9,16 @@
   sequential. `Settings.ew_workers` controls both Fe and abundance line passes.
   Seeded Monte Carlo draws and line-list order are identical across worker counts.
 
+### Added
+
+- `Analyzer.run(ew_results=..., rv=...)` reuses supplied Fe equivalent widths
+  and a known radial velocity, skipping their measurement stages. A supplied RV
+  corrects an observed spectrum once and preserves the original input object.
+- The rest-frame/EW cache is opt-in with `Settings(use_cache=True)` or `--cache`
+  for `analyze` and `ew-only`. Spectrum, line-list, mask, measurement code, and
+  scientific settings still invalidate it; worker count does not. `--recompute`
+  refreshes an enabled cache, and `--no-cache` disables cache reads and writes.
+
 ## 4.5.0 — 2026-11-30
 
 A faster MOOG build, an on-disk rest-frame and EW cache, and reproducible

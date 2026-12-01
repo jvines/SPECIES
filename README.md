@@ -232,3 +232,40 @@ If you use SPECIES in your work, please cite:
 ## License
 
 MIT
+
+### Reusing preprocessing and choosing EW workers
+
+Equivalent widths are measured in line-list order with independent processes.
+`measure_equivalent_widths(..., n_workers=None)` uses the CPU count capped at
+8; `n_workers=1` uses sequential measurement. Per-line Monte Carlo seeds make
+all numerical results independent of worker count. In the pipeline, set
+`Settings(ew_workers=1)` to control both Fe and abundance measurements, for
+example when running a parallel batch over stars. The environment equivalent is
+`SPECIES_EW_WORKERS=1`.
+
+Precomputed Fe-line EWs and radial velocities can be supplied directly:
+
+```python
+result = analyzer.run(ew_results=measured_fe_lines, rv=known_rv_kms)
+```
+
+The supplied EWs must correspond to the configured Fe line list and the
+rest-frame spectrum. Abundance lines are a separate measurement. A supplied RV
+skips CCF measurement and Doppler-corrects an observed spectrum. If
+`Spectrum.rv` is already set, the spectrum is treated as corrected and its RV
+must match. The input spectrum is not mutated. An empty EW list explicitly
+skips measurement and returns an analysis without fitted parameters.
+
+Disk caching is off by default. Enable it with `Settings(use_cache=True)` or
+`species analyze star.fits --cache` / `species ew-only star.fits --cache`.
+The default directory is `<output_dir>/cache`; `Settings(cache_dir=...)` selects
+a shared root with a separate directory per star. `--cache --recompute` forces
+fresh measurements, while `--no-cache` disables reads and writes. Environment
+settings such as `SPECIES_USE_CACHE=true` are honoured unless the command line
+explicitly selects `--cache` or `--no-cache`.
+
+Rest-frame entries hash the spectrum and mask. EW entries hash the rest-frame
+wavelengths, flux, S/N, line-list contents, broadening settings, and measurement
+code. Changing solver initial values, held parameters, convergence tolerances,
+or worker count does not invalidate preprocessing. Cache files contain Python
+pickle data and should only be read from a trusted local cache directory.
