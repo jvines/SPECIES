@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **EWs no longer jump under tiny rest-frame shifts.** Shifting a spectrum by
+  0.005 km/s left the median EW unchanged but moved some lines by up to 36 mA
+  (HARPS) and 21 mA (ESPRESSO) and flipped others between valid and rejected
+  (HD 32564). The multi-Gaussian fit was unbounded, so weak neighbours (often
+  noise dips) slid onto the target, turned into emission or collapsed, and the
+  configuration ODR settled in depended on sub-pixel sampling; the error fit,
+  restarted from the guess, flickered too. Now every centre stays within
+  0.075 A of the minimum it was seeded on (target 0.10 A), amplitudes are
+  absorption-only, widths are at least 1e-3 A, minima closer than two expected
+  line sigmas are merged, the fit uses central differences, and the errors are
+  the unweighted covariance at the weighted solution. Over four shifts of 0 to
+  0.008 km/s the largest EW change is 0.25 mA (HARPS, was 80 mA) and 1.5 mA
+  (ESPRESSO, was 21 mA), with no validity flips. Lines that a migrating
+  neighbour used to split (e.g. Fe I 6301.51 on HARPS, 75 -> 113 mA) now get
+  their full EW. Teff/log g/[Fe/H] of HD 32564 move by at most 22 K / 0.03 dex /
+  0.01 dex, within their errors (`tests/test_ew_shift_stability.py`).
+
 ### Performance
 
 - Measure independent EW lines in an ordered process pool. The keyword-only

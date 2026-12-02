@@ -3,7 +3,8 @@
 Ported from EWComputation.py. For each spectral line:
 1. Extract ±3 Å window around line center
 2. Fit polynomial continuum (rejection threshold 1 - 1/SNR)
-3. Fit Gaussian profile(s) via ODR (Orthogonal Distance Regression)
+3. Fit Gaussian profile(s) via ODR (Orthogonal Distance Regression), one per
+   detected minimum, each held near the minimum it was seeded on
 4. Monte Carlo: sample 1000 times from fit covariance → EW distribution
 5. Return 16th/50th/84th percentiles
 
@@ -41,6 +42,28 @@ _N_MC_SAMPLES = 1000
 
 # Window half-width in Angstroms around each line
 _LINE_WINDOW = 3.0
+
+# How far (A) a fitted Gaussian centre may move from the absorption minimum it
+# was seeded on. Unbounded, a weak neighbour (often a noise dip) was free to
+# slide across the window, flip to emission or park underneath the target line
+# and take a share of its flux; which of several such configurations the
+# optimiser landed in changed under input shifts of a few m/s, so the target EW
+# jumped by tens of mA (HD 32564 HARPS: Fe I 6393.61 144.7 -> 113.4 mA for a
+# 0.005 km/s shift). Neighbours keep 0.075 A, the tolerance the target already
+# has to meet in the acceptance gate; the target gets 0.10 A so that a target
+# pushed off its line still reaches, and fails, that gate instead of sitting
+# on a bound.
+_NEIGHBOUR_CENTRE_TOL = 0.075
+_TARGET_CENTRE_TOL = 0.10
+# Amplitude bounds (normalised flux): absorption only. Width bounds (A): a
+# positive floor stops a component collapsing onto one pixel or turning its
+# sign; the ceiling is far above any line and only keeps the box finite.
+_AMP_BOUNDS = (-10.0, 0.0)
+_SIGMA_BOUNDS = (1e-3, 10.0)
+# Detected minima closer than this many expected line sigmas are one feature:
+# two Gaussians that close are degenerate (the fit is rank deficient), and the
+# split between them was arbitrary. The deepest is kept, the target always.
+_MERGE_SIGMAS = 2.0
 
 
 # ---------------------------------------------------------------------------
@@ -347,12 +370,39 @@ class _LineWindow:
             def model_func(x_, beta):
                 return mg(x_, *beta)
 
-            # Weighted fit for parameters
-            out_w = _odr_fit(model_func, xv, yv, np.array(guess), weight_y=weights)
+            lower, upper = _component_bounds(np.asarray(lines, float), self.line_wl)
+            beta0 = np.clip(np.asarray(guess, float), lower + 1e-9, upper - 1e-9)
+
+            # Weighted fit for parameters, bounded (see _component_bounds).
+            # Central differences: forward ones cannot step past a bound, and
+            # ODRPACK then stops on a "numerical error" (info 6xxxx) mid-fit.
+            # It can still report that error AFTER the parameters converged:
+            # on HD 32564 they were identical to those of the same spectrum
+            # shifted by 5 m/s, where the fit ended cleanly. Rejecting them, or
+            # restarting (which resets the ODR x-deltas and wanders off), is
+            # what would make the EW jump, so finite parameters are kept.
+            out_w = _odr_fit(
+                model_func, xv, yv, beta0, weight_y=weights,
+                bounds=(lower, upper), diff_scheme="central",
+            )
+            if not np.all(np.isfinite(out_w.beta)):
+                raise RuntimeError(f"ODR fit failed: {out_w.stopreason}")
             params = out_w.beta
 
-            # Unweighted fit for errors
-            out_u = _odr_fit(model_func, xv, yv, np.array(guess))
+            # Errors: covariance of the unweighted problem evaluated AT the
+            # weighted solution (no iterations). A separate unweighted fit
+            # started from the guess, as before, could settle in a different
+            # local minimum (or stop at the iteration limit), so the errors and
+            # the err > 0.12 / err/EW > 0.5 cuts flickered under 0.005 km/s
+            # shifts of the input spectrum. Parameters pinned on a bound, and
+            # the centre and width of a component whose amplitude went to
+            # zero, are held fixed: they are not identified, and leaving them
+            # free makes the covariance singular (all errors returned as 0).
+            fixed = _pinned_parameters(params, lower, upper)
+            out_u = _odr_fit(
+                model_func, xv, yv, params, maxit=0, fix_beta=fixed,
+                diff_scheme="central",
+            )
             errors = out_u.sd_beta
         else:
             # Fallback: scipy.odr (deprecated but functional)
@@ -367,7 +417,7 @@ class _LineWindow:
             params = out_w.beta
 
             data_u = _scipy_odr.Data(x=xv, y=yv)
-            odr_u = _scipy_odr.ODR(data_u, func, beta0=guess)
+            odr_u = _scipy_odr.ODR(data_u, func, beta0=params, maxit=0)
             out_u = odr_u.run()
             errors = out_u.sd_beta
 
@@ -656,6 +706,62 @@ def _max_line_sigma(
     return max(0.10, 2.5 * sigma_exp)
 
 
+def _component_bounds(
+    centres: np.ndarray, target_wl: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Box bounds for the (a, m, s) triplets of a multi-Gaussian fit.
+
+    Each centre may move ``_NEIGHBOUR_CENTRE_TOL`` from where it was detected;
+    the component seeded closest to the target line gets ``_TARGET_CENTRE_TOL``.
+    """
+    tol = np.full(centres.size, _NEIGHBOUR_CENTRE_TOL)
+    if centres.size:
+        tol[int(np.argmin(np.abs(centres - target_wl)))] = _TARGET_CENTRE_TOL
+    lower = np.empty(3 * centres.size)
+    upper = np.empty(3 * centres.size)
+    lower[0::3], upper[0::3] = _AMP_BOUNDS
+    lower[1::3], upper[1::3] = centres - tol, centres + tol
+    lower[2::3], upper[2::3] = _SIGMA_BOUNDS
+    return lower, upper
+
+
+def _pinned_parameters(
+    beta: np.ndarray, lower: np.ndarray, upper: np.ndarray
+) -> np.ndarray:
+    """Mask of parameters on a bound, plus (m, s) of zero-amplitude components."""
+    tol = 1e-9 * np.maximum(1.0, np.abs(beta))
+    pinned = (beta - lower <= tol) | (upper - beta <= tol)
+    dead = pinned[0::3] & (np.abs(beta[0::3]) <= tol[0::3])
+    pinned[1::3] |= dead
+    pinned[2::3] |= dead
+    return pinned
+
+
+def _merge_close_minima(
+    detected: np.ndarray,
+    line_wl: float,
+    wave: np.ndarray,
+    flux_norm: np.ndarray,
+    min_sep: float,
+) -> np.ndarray:
+    """Drop detected minima closer than ``min_sep`` to a deeper kept one.
+
+    The target (the entry at ``line_wl``) is always kept; the rest are taken
+    deepest first. Minima that close cannot be fitted as separate Gaussians
+    (the ODR problem is rank deficient), and on a noisy, finely sampled
+    spectrum the detector returns runs of them 0.04 A apart.
+    """
+    if min_sep <= 0 or len(detected) < 2:
+        return detected
+    detected = np.sort(np.asarray(detected, dtype=float))
+    depth = np.interp(detected, wave, flux_norm)
+    kept = [int(np.argmin(np.abs(detected - line_wl)))]
+    for i in np.argsort(depth, kind="stable"):
+        if all(abs(detected[i] - detected[j]) >= min_sep for j in kept):
+            kept.append(int(i))
+    return np.sort(detected[kept])
+
+
 def _measure_single_line(
     line_wl: float,
     wave: np.ndarray,
@@ -695,6 +801,12 @@ def _measure_single_line(
         if len(np.where(np.abs(detected - line_wl) <= 0.10)[0]) > 1:
             detected = detected[np.abs(detected - line_wl) > 0.10]
             detected = np.sort(np.append(detected, line_wl))
+
+        # Merge minima too close to fit as separate components.
+        detected = _merge_close_minima(
+            detected, line_wl, lw.wave, lw.flux_norm,
+            _MERGE_SIGMAS * expected_line_sigma(line_wl, resolution, vsini, vmac),
+        )
 
         # Fit Gaussian
         guess = lw.make_guess(detected)
