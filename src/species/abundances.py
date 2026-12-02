@@ -131,6 +131,7 @@ def determine_abundances(
         star_cache_dir(config, output_dir, star_name), "ew_ab",
         enabled=config.use_cache, recompute=config.recompute,
         resolution=resolution, vsini=vsini, vmac=vmac,
+        n_workers=getattr(config, "ew_workers", None),
     )
     valid_ew = [r for r in ew_results if r.is_valid]
     if not valid_ew:

@@ -117,7 +117,7 @@ class Settings(BaseSettings):
 
     # -- Cache ---------------------------------------------------------------
     use_cache: bool = Field(
-        default=True,
+        default=False,
         description="Reuse the CCF rest frame and the measured equivalent widths of "
         "an earlier run when spectrum, line list and settings are unchanged.",
     )
@@ -132,6 +132,11 @@ class Settings(BaseSettings):
 
     # -- Parallelization -----------------------------------------------------
     n_cores: int = 1
+    ew_workers: int | None = Field(
+        default=None, ge=1,
+        description="Processes per EW measurement; None uses CPU count capped at eight, "
+        "one measures lines sequentially.",
+    )
 
     @model_validator(mode="after")
     def _warn_odr_read_mode(self) -> Settings:

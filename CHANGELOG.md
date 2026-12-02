@@ -1,5 +1,63 @@
 # Changelog
 
+## 4.6.0 — 2026-12-02
+
+Parallel EW measurement, a coarse-then-fine CCF, and a bounded EW fit. The EW
+fit changes results: EWs of previously unstable lines move, and the stellar
+parameters of the affected stars by up to about 22 K / 0.03 dex.
+
+Minor rather than patch: new options (`n_workers`, `ew_workers`, `full_grid`,
+`ew_results`/`rv` on `Analyzer.run`) and a change in the numbers the pipeline
+returns (EWs, parameters, and RVs at the ~0.005 km/s level).
+
+### Fixed
+
+- **EWs no longer jump under tiny rest-frame shifts.** Shifting a spectrum by
+  0.005 km/s left the median EW unchanged but moved some lines by up to 36 mA
+  (HARPS) and 21 mA (ESPRESSO) and flipped others between valid and rejected
+  (HD 32564). The multi-Gaussian fit was unbounded, so weak neighbours (often
+  noise dips) slid onto the target, turned into emission or collapsed, and the
+  configuration ODR settled in depended on sub-pixel sampling; the error fit,
+  restarted from the guess, flickered too. Now every centre stays within
+  0.075 A of the minimum it was seeded on (target 0.10 A), amplitudes are
+  absorption-only, widths are at least 1e-3 A, minima closer than two expected
+  line sigmas are merged, the fit uses central differences, and the errors are
+  the unweighted covariance at the weighted solution. Over four shifts of 0 to
+  0.008 km/s the largest EW change is 0.25 mA (HARPS, was 80 mA) and 1.5 mA
+  (ESPRESSO, was 21 mA), with no validity flips. Lines that a migrating
+  neighbour used to split (e.g. Fe I 6301.51 on HARPS, 75 -> 113 mA) now get
+  their full EW. Teff/log g/[Fe/H] of HD 32564 move by at most 22 K / 0.03 dex /
+  0.01 dex, within their errors (`tests/test_ew_shift_stability.py`).
+
+### Performance
+
+- Measure independent EW lines in an ordered process pool. The keyword-only
+  `n_workers` defaults to the CPU count capped at eight; one keeps measurement
+  sequential. `Settings.ew_workers` controls both Fe and abundance line passes.
+  Seeded Monte Carlo draws and line-list order are identical across worker counts.
+
+- **Coarse-then-fine CCF.** `cross_correlate` (`species.ccf`) now searches
+  `[-rv_range, rv_range]` on a 1 km/s coarse grid and refines at `rv_step`
+  (0.05 km/s) within `±15` km/s of the coarse peak, padded by one coarse step.
+  Both paths use identical fine-grid samples and fit the Gaussian within
+  `±15` km/s of the fine-grid minimum, rather than over different search ranges.
+  Falls back to the full fine grid for competing coarse peaks (within 10% in
+  strength), a peak on the fine-window boundary, incomplete fit-window coverage,
+  or grid-rounding differences. Pass `full_grid=True` to `cross_correlate` or
+  `Spectrum.to_rest_frame` to evaluate the entire fine grid with the same local
+  Gaussian fit. Tests require RV agreement within 1e-6 km/s and identical CCF
+  samples and Gaussian parameters without fallback (`tests/test_ccf_coarse_fine.py`).
+
+### Added
+
+- `Analyzer.run(ew_results=..., rv=...)` reuses supplied Fe equivalent widths
+  and a known radial velocity, skipping their measurement stages. A supplied RV
+  corrects an observed spectrum once and preserves the original input object.
+- The rest-frame/EW cache is opt-in with `Settings(use_cache=True)` or `--cache`
+  for `analyze` and `ew-only`. Spectrum, line-list, mask, measurement code, and
+  scientific settings still invalidate it; worker count does not. `--recompute`
+  refreshes an enabled cache, and `--no-cache` disables cache reads and writes.
+
 ## 4.5.0 — 2026-11-30
 
 A faster MOOG build, an on-disk rest-frame and EW cache, and reproducible

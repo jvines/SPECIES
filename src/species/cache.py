@@ -138,7 +138,7 @@ def cached_ew_measurement(
 
     ``tag`` names the entry (one per line list: ``"ew_fe"``, ``"ew_ab"``).
     ``kwargs`` are the measurement settings (resolution, vsini, vmac, ...) and
-    are part of the key.
+    are part of the key. Worker count changes execution only and is excluded.
     """
     from species import ew as ew_module
 
@@ -147,7 +147,8 @@ def cached_ew_measurement(
 
     key = make_key(
         wavelength, flux, np.asarray(snr, dtype=float), file_digest(linelist_path),
-        _module_digest(ew_module), sorted((k, repr(v)) for k, v in kwargs.items()),
+        _module_digest(ew_module),
+        sorted((k, repr(v)) for k, v in kwargs.items() if k != "n_workers"),
     )
     path = Path(cache_dir) / f"{tag}.pkl"
     hit = None if recompute else _load(path, key)
