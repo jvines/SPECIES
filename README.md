@@ -207,7 +207,7 @@ src/species/
     errors.py            # Error propagation (unified dwarf/giant)
     abundances.py        # Chemical abundance determination
     broadening.py        # vsini / vmac measurement
-    photometry.py        # Vizier initial parameter estimation
+    photometry.py        # Vizier / Gaia (DR4 TAP, DR3 Vizier) initial parameter estimation
     moog/
         wrapper.py       # MOOG subprocess interface + MOOGSession
         parser.py        # MOOG output parsing
