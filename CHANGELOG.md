@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.7.0 — 2026-12-02
+
+Gaia DR4 is the default source of the initial Teff/log g guess.
+
+Minor rather than patch: the default changes which catalogue seeds the solver,
+so the starting point (not the converged parameters) can differ from 4.6.0.
+
+### Changed
+
+- **Gaia DR4 is the default for the initial Teff/log g guess.**
+  `estimate_initial_params` takes `gaia_release="DR4"` (default) or `"DR3"`.
+  DR4 reads `teff`/`logg` of the nearest `gaiadr4.gaia_source` row within 5"
+  from the ESA Gaia TAP archive (VizieR has no DR4); there is no fallback to
+  DR3 values, and a failed query leaves the 2MASS colour relations or the
+  defaults in charge. DR3 keeps the VizieR `I/355/gaiadr3` path
+  (`tests/test_gaia_release.py`, with a live DR4 smoke test marked `network`).
+
 ## 4.6.0 — 2026-12-02
 
 Parallel EW measurement, a coarse-then-fine CCF, and a bounded EW fit. The EW
