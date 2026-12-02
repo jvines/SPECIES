@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 from PyAstronomy import pyasl
 from scipy.optimize import curve_fit
+from scipy.signal import find_peaks
 
 logger = logging.getLogger(__name__)
 
@@ -54,8 +55,20 @@ def cross_correlate(
     mask_path: Path,
     rv_range: float = 200.0,
     rv_step: float = 0.05,
+    *,
+    full_grid: bool = False,
+    coarse_step: float = 1.0,
+    fine_window: float = 15.0,
 ) -> CCFResult:
     """Cross-correlate a spectrum with a binary mask to determine radial velocity.
+
+    By default, runs a two-stage coarse-then-fine search: first on a ``coarse_step``
+    grid over ``[-rv_range, rv_range]``, then at ``rv_step`` within
+    ``±fine_window`` of the coarse peak with one coarse step of padding. Both
+    paths fit the Gaussian within ``±fine_window`` of the fine-grid minimum,
+    using the same samples as the full fine grid. Falls back to the full fine
+    grid for competing coarse peaks (within 10% in strength), a fine peak on the
+    window edge, or incomplete coverage of the Gaussian fitting window.
 
     Parameters
     ----------
@@ -69,6 +82,15 @@ def cross_correlate(
         Search range in km/s (symmetric around 0).
     rv_step
         Velocity step in km/s.
+    full_grid
+        If True, evaluate the CCF directly on the full fine grid. The Gaussian
+        fitting window is the same as in the coarse-then-fine path.
+    coarse_step
+        Coarse velocity step in km/s for the initial scan.
+    fine_window
+        Half-width in km/s of the Gaussian fitting window (rounded down to whole
+        fine steps, with a minimum of two steps). The fine search includes one
+        extra coarse step on either side to cover this window after refinement.
 
     Returns
     -------
@@ -93,18 +115,33 @@ def cross_correlate(
             ftem[indices] = f
 
     # Cross-correlate
-    rv_arr, cc = pyasl.crosscorrRV(wavelength, flux, xtem, ftem, -rv_range, rv_range, rv_step)
+    rv_arr, cc = None, None
+    if not full_grid and rv_step < coarse_step and rv_range > fine_window:
+        rv_arr, cc = _coarse_then_fine_ccf(
+            wavelength, flux, xtem, ftem, rv_range, rv_step, coarse_step, fine_window
+        )
+    if rv_arr is None:
+        rv_arr, cc = pyasl.crosscorrRV(
+            wavelength, flux, xtem, ftem, -rv_range, rv_range, rv_step
+        )
 
-    # Fit Gaussian to CCF minimum
+    # Use the same fit samples in both paths; fitting the entire available CCF
+    # would make the fitted RV depend on whether the search was accelerated.
     idx_min = np.argmin(cc)
     x_min = rv_arr[idx_min]
     y_min = cc[idx_min]
+    fit_bins = max(2, int(np.floor(fine_window / rv_step)))
+    fit_slice = slice(max(0, idx_min - fit_bins), idx_min + fit_bins + 1)
+    fit_rv, fit_cc = rv_arr[fit_slice], cc[fit_slice]
+    popt = (y_min, x_min, 1.0, 0.0)
 
-    try:
-        popt, _ = curve_fit(_gaussian, rv_arr, cc, p0=(y_min, x_min, 1.0, 0.0))
-    except RuntimeError:
-        logger.warning("Gaussian fit to CCF failed, using minimum directly")
-        popt = (y_min, x_min, 1.0, 0.0)
+    if fit_rv.size < 4:
+        logger.warning("Too few CCF samples for Gaussian fit, using minimum directly")
+    else:
+        try:
+            popt, _ = curve_fit(_gaussian, fit_rv, fit_cc, p0=popt)
+        except RuntimeError:
+            logger.warning("Gaussian fit to CCF failed, using minimum directly")
 
     return CCFResult(
         rv=float(popt[1]),
@@ -226,6 +263,79 @@ def normalize_for_ccf(wavelength: np.ndarray, flux: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
+
+def _has_competing_coarse_peak(cc_coarse: np.ndarray, rel_tol: float = 0.10) -> bool:
+    """Return True if the coarse CCF has a second local peak within ``rel_tol`` of the highest."""
+    if cc_coarse.size < 3:
+        return True
+    baseline = float(np.median(cc_coarse))
+    strength = baseline - cc_coarse
+    max_strength = float(np.max(strength))
+    if not np.isfinite(max_strength) or max_strength <= 0.0:
+        return True
+    # Pad with -inf so boundary points are also tested as local maxima.
+    padded = np.pad(strength, 1, constant_values=-np.inf)
+    peaks, _ = find_peaks(padded)
+    peaks = peaks - 1
+    near_top = peaks[strength[peaks] >= (1.0 - rel_tol) * max_strength]
+    return int(near_top.size) >= 2
+
+
+def _coarse_then_fine_ccf(
+    wavelength: np.ndarray,
+    flux: np.ndarray,
+    xtem: np.ndarray,
+    ftem: np.ndarray,
+    rv_range: float,
+    rv_step: float,
+    coarse_step: float,
+    fine_window: float,
+) -> tuple[np.ndarray, np.ndarray] | tuple[None, None]:
+    """Run coarse CCF then fine CCF around the coarse peak; return (None, None) on fallback."""
+    rv_coarse, cc_coarse = pyasl.crosscorrRV(
+        wavelength, flux, xtem, ftem, -rv_range, rv_range, coarse_step
+    )
+    if _has_competing_coarse_peak(cc_coarse):
+        logger.debug("Coarse CCF has a competing peak; falling back to full fine-grid CCF")
+        return None, None
+
+    # Allocate only the full grid's coordinates, not its expensive CCF values.
+    # np.arange's effective step depends on its starting point, so reuse that
+    # step as well as its origin to reproduce the full-grid samples exactly.
+    reference_grid = np.arange(-rv_range, rv_range, rv_step)
+    if reference_grid.size < 3:
+        return None, None
+    fine_step = reference_grid[1] - reference_grid[0]
+    v_coarse = float(rv_coarse[int(np.argmin(cc_coarse))])
+    coarse_index = int(np.argmin(np.abs(reference_grid - v_coarse)))
+    fit_bins = max(2, int(np.floor(fine_window / rv_step)))
+    padding_bins = int(np.ceil(coarse_step / rv_step))
+    start = max(0, coarse_index - fit_bins - padding_bins)
+    stop = min(reference_grid.size, coarse_index + fit_bins + padding_bins + 1)
+    fine_min = reference_grid[start]
+    fine_max = reference_grid[stop - 1] + 0.5 * fine_step
+
+    rv_fine, cc_fine = pyasl.crosscorrRV(
+        wavelength, flux, xtem, ftem, fine_min, fine_max, fine_step
+    )
+    if cc_fine.size < 3 or not np.array_equal(rv_fine, reference_grid[start:stop]):
+        logger.debug("Fine CCF grid differs from full grid; falling back to full fine-grid CCF")
+        return None, None
+
+    idx_min = int(np.argmin(cc_fine))
+    if idx_min == 0 or idx_min == cc_fine.size - 1:
+        logger.debug("Fine CCF peak at window edge; falling back to full fine-grid CCF")
+        return None, None
+
+    global_min = start + idx_min
+    fit_start = max(0, global_min - fit_bins)
+    fit_stop = min(reference_grid.size, global_min + fit_bins + 1)
+    if fit_start < start or fit_stop > stop:
+        logger.debug("Incomplete CCF fitting window; falling back to full fine-grid CCF")
+        return None, None
+
+    return rv_fine, cc_fine
+
 
 def _gaussian(x: np.ndarray, a: float, mu: float, sigma: float, offset: float) -> np.ndarray:
     """Gaussian function for CCF fitting."""

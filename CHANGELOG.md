@@ -9,6 +9,18 @@
   sequential. `Settings.ew_workers` controls both Fe and abundance line passes.
   Seeded Monte Carlo draws and line-list order are identical across worker counts.
 
+- **Coarse-then-fine CCF.** `cross_correlate` (`species.ccf`) now searches
+  `[-rv_range, rv_range]` on a 1 km/s coarse grid and refines at `rv_step`
+  (0.05 km/s) within `±15` km/s of the coarse peak, padded by one coarse step.
+  Both paths use identical fine-grid samples and fit the Gaussian within
+  `±15` km/s of the fine-grid minimum, rather than over different search ranges.
+  Falls back to the full fine grid for competing coarse peaks (within 10% in
+  strength), a peak on the fine-window boundary, incomplete fit-window coverage,
+  or grid-rounding differences. Pass `full_grid=True` to `cross_correlate` or
+  `Spectrum.to_rest_frame` to evaluate the entire fine grid with the same local
+  Gaussian fit. Tests require RV agreement within 1e-6 km/s and identical CCF
+  samples and Gaussian parameters without fallback (`tests/test_ccf_coarse_fine.py`).
+
 ### Added
 
 - `Analyzer.run(ew_results=..., rv=...)` reuses supplied Fe equivalent widths
