@@ -1,6 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## 4.6.0 — 2026-12-02
+
+Parallel EW measurement, a coarse-then-fine CCF, and a bounded EW fit. The EW
+fit changes results: EWs of previously unstable lines move, and the stellar
+parameters of the affected stars by up to about 22 K / 0.03 dex.
+
+Minor rather than patch: new options (`n_workers`, `ew_workers`, `full_grid`,
+`ew_results`/`rv` on `Analyzer.run`) and a change in the numbers the pipeline
+returns (EWs, parameters, and RVs at the ~0.005 km/s level).
 
 ### Fixed
 
