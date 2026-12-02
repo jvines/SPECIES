@@ -91,6 +91,7 @@ def test_dr4_default_skips_vizier_gaia():
 
 
 def test_estimate_initial_params_threads_release():
+    pytest.importorskip("astroquery")  # optional extra: species[photometry]
     with mock.patch.object(ph, "_query_vizier", return_value={"gaia_teff": 5014.0}) as q:
         est = ph.estimate_initial_params(ra=1.0, dec=2.0)
         assert q.call_args.kwargs["gaia_release"] == "DR4"
@@ -107,7 +108,7 @@ def test_bad_release_raises():
 @pytest.mark.network
 def test_live_dr4_smoke_source_id():
     """Live ESA TAP query; skipped when the archive is unreachable/overloaded."""
-    from astroquery.gaia import Gaia
+    Gaia = pytest.importorskip("astroquery.gaia").Gaia
 
     adql = ("SELECT source_id, teff, logg FROM gaiadr4.gaia_source "
             "WHERE source_id = 6837758363830179328")
